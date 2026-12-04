@@ -21,6 +21,7 @@
 | integrate-lite-full-profiles | verified / accepted | 8 | [归档记录](integrate-lite-full-profiles/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | add-v2-change-review-relay | verified / accepted | 实施审查：PASS（2026-11-27） | [审查与归档记录](add-v2-change-review-relay/index.md) |
+| refine-v2-plan-granularity-and-guide | verified / accepted | Round 1 FIX REQUIRED → Round 2 PASS（提案阶段历史独立） | [审查与归档记录](refine-v2-plan-granularity-and-guide/index.md) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |

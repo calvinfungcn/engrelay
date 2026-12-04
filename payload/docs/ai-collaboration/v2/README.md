@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Rules](RULES.md) · [Skill](skills/engrelay/SKILL.md)
 
-EngRelay v2 is the lean cross-platform relay profile for OpenSpec changes, designed for small-quota multi-platform subscriptions. It replaces heavyweight role chains and per-handoff validation with three clear actions (`plan`, `do`, `review`), orthogonal risk (`S|M|H`) and capability/workload (`C1–C5` × `XS|S|M|L`) sizing, and a hard two-round review circuit breaker.
+EngRelay v2 is the lean cross-platform relay profile for OpenSpec changes, designed for small-quota multi-platform subscriptions. It replaces heavyweight role chains and per-handoff validation with Risk-driven gates (`S|M|H`), orthogonal Difficulty × Workload × Weight (`C1–C5` × `XS|S|M|L` × `100%`), lightweight checkpoints, and a hard two-round review circuit breaker.
 
 ## Install
 
@@ -16,21 +16,76 @@ Run from an extracted trusted package outside the target project:
 
 New installs default to `WorkflowProfile=v2`, `WorkflowMode=optional`, and `SkillTarget=none`. Existing `full` and `lite` installations retain their recorded profile on `Upgrade` and `SetMode`.
 
-## Daily Workflow
+## Command Quick Reference
 
-1. **Plan once (`plan <change-id>`)**: Read OpenSpec and `docs/solutions/`, slice into ≤`L` Work Packages in `.ai/relay/<change-id>/board.md`, extract `Global Constraints` and `Interfaces`, and label Risk (`S|M|H`) + Difficulty (`C1–C5`) + Size/Rhythm (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous).
-2. **Execute (`do <WP-XX>`)**: Let the chosen platform finish coding, tests, and diff cleanup continuously. Append a ≤15-line checkpoint in `wp-XX.md` to switch platforms mid-WP without triggering review. Risk `S` without explicit review closes directly on passing self-checks.
-3. **Independent review (`review <WP-XX>`)**: Required for `M`, `H` (including post-repair independent verification), and explicit review requests. Use an independent session (different model family preferred; same-family independent session allowed when heterogeneous quota is unavailable). Max 2 rounds; unresolved defects halt cleanly as `[~] blocked`.
+Use `/engrelay ...` in Antigravity / Cursor / Claude or `$engrelay ...` in Codex CLI. Omit `<change-id>` to reuse `.ai/relay/CURRENT` once locked:
+
+| Command | Mode | Typical Use |
+| --- | --- | --- |
+| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review → `.ai/relay/<id>/review-proposal.md` |
+| `fix proposal [<change-id>]` | Proposal revise | Revise `openspec/changes/<id>/*` only + append feedback |
+| `plan <change-id>` | Orchestrate | Read OpenSpec + `docs/solutions/`, emit 2–5 coarse WPs (`100%` weight + graph) |
+| `do [<change-id>] <WP-XX>` | Implement / Fix | Continuous execution, `<= 15`-line checkpoints, or fix recorded `BLOCKER`s |
+| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review (plus post-repair `H` verification); read-only on code |
+| `review change [<change-id>]` | Whole-change review | Independent pre-archive / end-to-end review → `.ai/relay/<id>/review-change.md` |
+| `fix change [<change-id>]` | Change fix | Fix confirmed findings, run targeted checks, append feedback (no auto-commit/archive) |
+
+## Command-Chain Flow
+
+```mermaid
+flowchart TD
+    S1["1. review proposal - Independent proposal review"]
+    F1["fix proposal - Edit OpenSpec only"]
+    S2["2. plan - 2-5 milestone WPs + board.md + CURRENT"]
+    S3["3. do WP-XX - Continuous work + self-checks"]
+    S4["4. review WP-XX - M or H independent review up to 2 rounds"]
+    S5["5. review change - Optional or whole-change review"]
+    F2["fix change - Fix confirmed defects"]
+    BLK["blocked - Owner choice (a), (b), or (c)"]
+    OWNER(["Owner decides archive, commit, and release"])
+
+    S1 -->|"PASS"| S2
+    S1 -.->|"FIX REQUIRED"| F1
+    F1 -.->|"Re-review"| S1
+    S1 -.->|"2 rounds failed"| BLK
+
+    S2 --> S3
+    S3 -.->|"Low quota: Checkpoint and switch platform (no review)"| S3
+    S3 -->|"Risk S empty gate: next ready WP"| S3
+    S3 -->|"M or H gate"| S4
+    S3 -->|"Continuous work, pending M/H gates"| S5
+    S3 -->|"Optional pre-archive check"| S5
+    S3 -->|"All WPs done & gates met"| OWNER
+    S4 -.->|"FIX REQUIRED (back to fixer session)"| S3
+    S4 -.->|"2 rounds failed"| BLK
+    S4 -->|"PASS: next ready WP"| S3
+    S4 -->|"Optional pre-archive check"| S5
+    S4 -->|"PASS & all WPs done"| OWNER
+
+    S5 -.->|"FIX REQUIRED"| F2
+    F2 -.->|"Re-review"| S5
+    S5 -.->|"2 rounds failed"| BLK
+    S5 -->|"PASS (open gates): mirror via WP do (7.3)"| S3
+    S5 -->|"PASS (pre-archive check)"| OWNER
+```
+
+## Daily Workflow & Practical Playbooks
+
+1. **Coarse Milestone Planning (`plan <change-id>`)**: Read OpenSpec and run one `docs/solutions/` lookup. Target **2–5 milestone WPs** split only along independent delivery, repo, or risk boundaries. Keep tightly coupled single-repo `M`/`H` layers as one `L / 可断点` milestone using `Checkpoint` rather than serial local-`H` fragments; mandatory splits (`> L`) still apply to cross-repo, multi-phase, mixed-`S`, or unreviewable mega-scopes. `board.md` tracks integer `Weight` totaling `100%` (top `Progress` counts `[x] done` only) and a compact `mermaid flowchart LR` graph when WP ≥ 3 or dependencies exist (WP table remains sole authority).
+2. **Playbook A — Low-risk Empty Gate (`Risk=S`, no explicit review)**: Regardless of `C1–C5` difficulty, execute `do` in one cost-effective session. When self-checks pass, it marks `[x] done` directly (refreshing table status, graph node, and progress %) without cross-platform review.
+3. **Playbook B — Mid-WP Quota Pause (Checkpoint without review)**: When quota runs low mid-`WP-02`, simply tell the agent `"Low on quota, save WP-02 checkpoint"`. It appends a ≤15-line `Checkpoint` to `wp-02.md` without triggering review. Switch platforms and send `/engrelay do <change-id> WP-02` (or `$engrelay ...`) to resume cleanly.
+4. **Playbook C — Coarse Milestone vs Continuous `review change`**: Prefer one `L / 可断点` milestone with `Checkpoint` relays over 5+ serial `H` layers. If you complete cohesive single-repo implementation continuously without per-WP reviews, run `review change <change-id>` in an independent session; the next WP session mirrors its `PASS` into `board.md` per §7.3 and closes acceptance without another review.
+5. **Playbook D — Optional Lesson Capture (`docs/solutions/`)**: v2 intentionally omits a separate compound Skill command to preserve the 150-line budget. After solving a reusable pitfall, ask in plain language: `"Record this pitfall and verified fix in docs/solutions/<topic>.md"`. Future `plan` runs discover it automatically.
 
 ## Relay ergonomics
 
-- A review session may write `.ai/relay/<change-id>/`, `.ai/relay/CURRENT` when the command names a change id or when a missing or stale pointer has exactly one board, and `tasks.md` only when mapped acceptance is fully satisfied. It does not edit product source, config, or tests. After `FIX REQUIRED`, or after a recorded `(a)` authorization, it stops. The fixer session runs `do <change-id> <WP-XX>`, and the same review session can take the next round.
-- `plan`, `do`, and `review` end with a Next Step card whose body is always five lines: `Primary`, `Command` (or `Wait`), `Axes` (Risk, Difficulty, Size/Rhythm), `Gate` or recovery, and `Alternate` (`none` when empty). One action is primary. Commands that another session will copy always include the change id. An unauthorized product or ceiling block, and a harness block whose recovery is not verified, use `Command: Wait` for that work package.
-- `.ai/relay/CURRENT` stores one change id. An explicit id wins and stays locked for that call. The reply starts with `Change: <change-id>`. Shorthand `do WP-XX` / `review WP-XX` follows a valid pointer even when several boards exist. If the pointer is missing or stale and more than one board exists, the session lists the candidates and stops. The file does not activate EngRelay.
-- Change-level relay (before `plan` and before archive) uses the same Skill: `review proposal <change-id>` / `fix proposal <change-id>` append to `.ai/relay/<change-id>/review-proposal.md`, and `review change <change-id>` / `fix change <change-id>` append to `review-change.md`. Reviews stay read-only for OpenSpec and product files; `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` never commits, archives, or releases. A same-acceptance block recorded for a WP carries into change review, and the reverse, so neither path resets the two-round count. A fix is refused with zero writes (`CURRENT` included) when the report is missing, already `PASS`, or blocked without recorded authorization.
+- A review session writes only `.ai/relay/<change-id>/`, allowed `.ai/relay/CURRENT` metadata, and qualifying `tasks.md`; it never edits product source, config, or tests (even after `FIX REQUIRED` or `(a)`).
+- Every mode ends with a five-line `Next Step` card (`Primary`, `Command` or `Wait`/`none`, `Axes`, `Gate`, `Alternate`) with pinned `<change-id>`. Unauthorized `product`/ceiling blocks and unverified `harness` blocks emit `Command: Wait`.
+- `.ai/relay/CURRENT` resolves shorthand commands without auto-activating EngRelay; when missing or stale with multiple anchors, the session lists candidates and stops.
+- Change-level `review|fix proposal|change` share cumulative acceptance history with WP `do`/`review` under §7.3 without resetting the two-round cap, and refused fixes write zero bytes (`CURRENT` included).
 
 ## Diagnostics & Ownership
 
 - Read-only check: `& ./docs/engrelay/scripts/doctor.ps1 -WorkspaceRoot $PWD.Path`
 - Project-owned config: `docs/engrelay.config.md` (preserved across `Upgrade` and `Uninstall`)
-- Runtime state: `.ai/relay/<change-id>/` (excluded from Git; isolated from legacy `.ai/` state). `.ai/relay/CURRENT` is the one-line active-change pointer in that same ignored directory. `doctor.ps1` reads it and does not create, repair, or delete it.
+- Runtime state: `.ai/relay/<change-id>/` (excluded from Git; isolated from legacy `.ai/` state). `.ai/relay/CURRENT` is the one-line active-change pointer read-only inspected by `doctor.ps1`.

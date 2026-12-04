@@ -8,7 +8,7 @@ EngRelay 取自 Engineering + Relay，意为工程接力。它为已有代码库
 Agent 提供角色提示词、任务和交接模板、按风险引入的独立审查，以及检查交付
 证据的工具。
 
-**版本 2.1.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.1.0) · [MIT 许可证](LICENSE)
+**版本 2.2.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.2.0) · [MIT 许可证](LICENSE)
 
 ## 工作流配置（默认 v2，2.0）
 
@@ -16,7 +16,7 @@ Agent 提供角色提示词、任务和交接模板、按风险引入的独立�
 未安装项目现在默认安装 **v2**（`WorkflowMode=optional`、`SkillTarget=none`）；
 已安装 `full` 或 `lite` 的项目在执行省略 `-WorkflowProfile` 的 `Upgrade`、`SetMode`、`Status` 或 `CheckVersion` 时，继续保留各自既有配置，不隐式转换。
 
-- **v2（新安装默认）**：面向 OpenSpec 与多平台小额度订阅的极简接力协议（`docs/engrelay/RULES.md` + 单一统一 `engrelay` Skill，核心正文硬上限 ≤ 150 行），包含三动作闭环（`plan` / `do` / `review`），另加变更级 `review|fix proposal|change` 与固定 `review-proposal.md` / `review-change.md` 报告、正交的**风险门禁（`S|M|H`）**与**难度×体量评估（`C1–C5` × `XS|S|M|L` × `可断点|建议连续`）**、≤15 行无仪式断点、2 轮硬断路器、按变更隔离的 `.ai/relay/<change-id>/`、单行 `.ai/relay/CURRENT` 简写指针、固定五行 `Next Step` 推荐卡、把修复留在实施会话的审查写入白名单、项目自有 `docs/engrelay.config.md` 以及可选单一宿主 `SkillTarget` 复制。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
+- **v2（新安装默认）**：面向 OpenSpec 与多平台小额度订阅的极简接力协议（`docs/engrelay/RULES.md` + 单一统一 `engrelay` Skill，核心正文硬上限 ≤ 150 行），包含三动作闭环（`plan` 拆 2–5 个粗粒里程碑附 `100%` `占比` 与 `mermaid flowchart LR` 拓扑图 / `do` / `review`），另加变更级 `review|fix proposal|change` 与固定 `review-proposal.md` / `review-change.md` 报告、正交的**风险门禁（`S|M|H`）**与**难度×体量评估（`C1–C5` × `XS|S|M|L` × `可断点|建议连续`）**、≤15 行无仪式断点、2 轮硬断路器、按变更隔离的 `.ai/relay/<change-id>/`、单行 `.ai/relay/CURRENT` 简写指针、固定五行 `Next Step` 推荐卡、把修复留在实施会话的审查写入白名单、项目自有 `docs/engrelay.config.md` 以及可选单一宿主 `SkillTarget` 复制。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
 - **Full 与 Lite（冻结兼容配置）**：若新项目明确需要 v1 角色链（`docs/ai-collaboration/`）或 v1 Lite 顺序队列（`docs/engrelay-lite/`），可在安装时显式传入 `-WorkflowProfile full` 或 `-WorkflowProfile lite`。
 
 ```powershell
@@ -129,7 +129,7 @@ Lite 项目配置和运行态在升级／卸载后仍保留；普通包文件继
 使用可信完整包，放在业务项目以外的独立目录。先备份目标项目规则，读取其
 现有 Agent 指令。新项目示例：
 
-从发行页面下载 `engrelay-2.1.0.zip`，解压后进入 `engrelay-2.1.0` 目录执行命令。
+从发行页面下载 `engrelay-2.2.0.zip`，解压后进入 `engrelay-2.2.0` 目录执行命令。
 保留完整包原样；额外工具文件或字节修改会使它与清单不匹配。仓库源码仅在
 实际文件集合和字节与 `snapshot.json` 完全一致时，也可作为安装源。
 
@@ -216,36 +216,27 @@ GitHub 自动生成的源码 ZIP 中，因此请使用包含它的提交的 Git 
 
 ## 对 Agent 说什么
 
-### 默认 v2 流程（`plan` / `do` / `review`）
+### 默认 v2 流程（`plan` / `do` / `review` + 变更级审查）
 
-v2 指南：[EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)
-（[English](payload/docs/ai-collaboration/v2/README.md)）。针对当前 OpenSpec 变更，
-直接要求 Agent 读取 `docs/engrelay/RULES.md` 与 `docs/engrelay/skills/engrelay/SKILL.md`
-（或触发已部署的 `engrelay` 发现副本）：
+完整用法、实战剧本与命令链流程图见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)
+（[English](payload/docs/ai-collaboration/v2/README.md)）。在 Antigravity / Cursor / Claude 用 `/engrelay ...`，在 Codex CLI 用 `$engrelay ...`（无宿主副本时要求直接读取 `docs/engrelay/RULES.md` 与 `docs/engrelay/skills/engrelay/SKILL.md`）：
 
-```text
-本任务采用 EngRelay v2。读取 docs/engrelay/RULES.md 与 docs/engrelay/skills/engrelay/SKILL.md，
-为 openspec/changes/<change-id>/ 执行 plan，使用中文交流。
-```
+| 命令 | 阶段与角色 | 典型用途 |
+| --- | --- | --- |
+| `review proposal [<change-id>]` | 提案独立评审 | `plan` 前独立审查提案 → `.ai/relay/<id>/review-proposal.md` |
+| `fix proposal [<change-id>]` | 提案修订反馈 | 只修订 `openspec/changes/<id>/*` 并追加反馈 |
+| `plan <change-id>` | 拆包编排 | 拆 2–5 个粗粒 WP（`100%` 占比 + `flowchart LR` 拓扑图） |
+| `do [<change-id>] <WP-XX>` | 实施 / 修复 | 连续开发、存 ≤15 行断点换平台，或修复已记录 `BLOCKER` |
+| `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（只读业务代码） |
+| `review change [<change-id>]` | 整单变更验收 | 归档前/连续直出后整单验收 → `.ai/relay/<id>/review-change.md` |
+| `fix change [<change-id>]` | 整单缺陷修复 | 修复已确认缺陷、跑针对性验证并追加反馈（不自动提交/归档） |
 
-```text
-本任务采用 EngRelay v2。读取 .ai/relay/<change-id>/board.md 与 wp-01.md，执行 do WP-01。
-```
-
-```text
-本任务采用 EngRelay v2。在独立会话中对照 .ai/relay/<change-id>/board.md 与 wp-01.md，
-执行 review WP-01。
-```
-
-跨会话推荐卡始终带提案名（`do <change-id> WP-01`、`review <change-id> WP-01`）。简写 `do WP-01` / `review WP-01` 只在单行 `.ai/relay/CURRENT` 有效时使用。
-
-OpenSpec 提案与整单变更使用同一统一 Skill 及固定追加式报告：
-
-```text
-本任务采用 EngRelay v2。在独立会话中执行 review proposal <change-id>。
-在规划会话中用 fix proposal <change-id> 修订问题。
-归档或提交前，在独立会话中执行 review change <change-id>。
-```
+常用技巧：
+- 跨会话推荐卡固定携带 `<change-id>`（`do <change-id> WP-01`、`review <change-id> WP-01`）；单行 `.ai/relay/CURRENT` 有效时可省略提案名简写。
+- **空门禁直关**：`Risk=S` 且无显式审查要求时，无论难度 `C1–C5`，单平台自测通过即直关 `[x] done`。
+- **额度告急断点**：直接说`额度不够了，保存 WP-02 断点` 存 ≤15 行断点（不触发审查），切平台执行 `do <change-id> WP-02` 续跑。
+- **粗粒里程碑与整单直出**：单仓强耦合层优先归为 1 个 `L / 可断点` WP 靠断点续跑；若连续直出其余实现，完成后用独立会话跑 `review change <change-id>`，由后续 WP 会话按 §7.3 镜像 `PASS` 收口。
+- **按需沉淀经验**：无需特殊命令，直接让 Agent 把根因与验证方法写入 `docs/solutions/<主题>.md`，后续 `plan` 会自动检索。
 
 `review proposal` 与 `review change` 只写入各自的 `.ai/relay/<change-id>/review-*.md` 报告（解析目标时另可更新指针），不修改 OpenSpec、产品或测试文件。`fix proposal` 只修订 `openspec/changes/<change-id>/*`；`fix change` 修复确认的缺陷并运行针对性检查，不自动提交、归档或发版。缺少报告、已 `PASS` 或未获授权的阻塞时，修复会被拒绝且零写入。
 

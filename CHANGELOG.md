@@ -2,6 +2,16 @@
 
 [Simplified Chinese](CHANGELOG.zh-CN.md)
 
+## 2.2.0 — 2026-12-04
+
+- EngRelay v2 `plan` granularity & board visibility: clarifies `L` as the ceiling for one cohesive, independently reviewable single-repo milestone (`可断点` allows spanning quota windows via `<= 15`-line `Checkpoint` instead of slicing into serial local-`H` layers), targets 2–5 coarse milestone WPs, keeps mandatory `> L` splits for cross-repo/multi-phase/mixed-`S`/mega scopes (no relabeling to `L`), and explicitly recognizes continuous single-repo delivery closed via independent `review change` and §7.3 mirroring.
+- Board `Weight` & topology graph: `templates/board.md` and `RULES.md`/`SKILL.md` add an integer `Weight` (`占比`) column summing to `100%` (5%-step convention; top `Progress` sums `[x] done` WPs only; rebalanced to `100%` on replan without altering gates) and a compact `mermaid flowchart LR` dependency/status graph when WP ≥ 3 or dependencies exist (table `Status` and `Weight` remain sole authority; three-way sync on close or §7.3 mirror).
+- Bilingual guide overhaul (`payload/docs/ai-collaboration/v2/README*.md` and root `README*.md`): adds the 7-command `/engrelay` / `$engrelay` quick-reference table, corrected Mermaid command-chain flowchart (including Checkpoint self-loop, Risk `S` empty-gate loop, `[~] blocked` owner disposition, and optional `review change`), and practical playbooks (Risk `S` fast close, quota Checkpoint pause, coarse slicing vs `review change`, ad-hoc `docs/solutions/` capture).
+- Size budget: `RULES.md` 56 lines plus `engrelay/SKILL.md` 58 lines = `114/150` logical lines; `agent-rules.md` remains `10/18`. During implementation, the fixed 10-file v2 projection and behavior of `manage.ps1`, the inventory behavior of `update-snapshot.ps1`, and `doctor.ps1`, Full, Lite, and the tracked `snapshot.json` remained unchanged. Release preparation updates version metadata and generates a matching snapshot; it does not change the inventory mechanism.
+- Pre-release working-tree evidence: after aligning the `v2/README*.md` flowcharts, `test-v2-workflow.ps1` passed on Windows PowerShell `5.1.26100.9818` (56 calls / 46 checks; non-admin file-symlink skipped) and PowerShell `7.6.10` (57 calls / 46 checks) using a disposable `git archive` + working-tree staging package (`2.1.0`), alongside fictional `%TEMP%` drills with independent subagent sessions covering coarse slicing, §7.3 continuous close, and actual split+merge replanning (`docs/reviews/refine-v2-plan-granularity-and-guide/2026-12-04-drill.md`). Profile/Full/Lite suites were not re-run (unchanged manager/profile payloads); external Codex/Cursor/Claude host loading remains unverified locally.
+
+- Final clean-package verification, release inventory, and limits are recorded in the [2.2.0 release preparation](https://github.com/calvinfungcn/engrelay/blob/v2.2.0/docs/reviews/refine-v2-plan-granularity-and-guide/release-preparation.md).
+
 ## 2.1.0 — 2026-11-27
 
 - EngRelay v2 change-level relay: the unified `engrelay` Skill adds `review proposal [<change-id>]`, `fix proposal [<change-id>]`, `review change [<change-id>]`, and `fix change [<change-id>]`. Reports are append-only at `.ai/relay/<change-id>/review-proposal.md` and `review-change.md`, keeping round history and failure signatures across rounds.

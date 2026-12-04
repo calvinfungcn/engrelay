@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md)
 
+## 2.2.0 — 2026-12-04
+
+- EngRelay v2 `plan` 拆包粒度与看板可视化：明确 `L` 为单仓内聚且可独立有界审查的里程碑上限（`可断点` 允许靠 `<= 15` 行 `Checkpoint` 跨多个额度窗口接力，而不横切为局部串行 `H` 碎包），建议拆为 2–5 个粗粒度里程碑 WP；跨仓/多阶段/可隔离 `S` 子集或无法有界审查的 `> L` 巨包仍必拆且严禁改标 `L` 规避；明确单仓连续实施配合独立 `review change` 与 §7.3 镜像收口。
+- 看板 `占比` 与依赖状态图：`templates/board.md` 与 `RULES.md`/`SKILL.md` 新增总和恒为 `100%` 的整数 `占比`（`Weight`，建议 `5%` 步长；顶部进度仅累加 `[x] done` WP；重规划重新配平且不影响审查门禁），以及 WP ≥ 3 或存在依赖时的极简 `mermaid flowchart LR` 依赖与状态图（表格 `Status` 与 `占比` 为唯一权威；关闭 WP 或 §7.3 镜像时同步刷新三处）。
+- 双语指南完善（`payload/docs/ai-collaboration/v2/README*.md` 与根 `README*.md`）：补充 `/engrelay` / `$engrelay` 7 命令速查表、修正后的命令链 Mermaid 流程图（涵盖断点自循环、Risk `S` 空门禁续做、两轮 `[~] blocked` 熔断及可选 `review change`）与实战剧本。
+- 行数预算：`RULES.md` 56 行加 `engrelay/SKILL.md` 58 行合计 **`114/150`** 逻辑行；`agent-rules.md` 仍为 `10/18` 行。实施期间，v2 10 文件固定投影以及 `manage.ps1`、`update-snapshot.ps1`、`doctor.ps1`、Full、Lite 的行为和受跟踪的 `snapshot.json` 均未改动。发行准备会更新版本元数据并生成匹配快照；清单机制本身没有变化。
+- 发布前工作树证据：在补齐 `v2/README*.md` 流程图后重新构建一次性 `git archive` 叠加工作树文件的 staging 包，`test-v2-workflow.ps1` 在 Windows PowerShell `5.1.26100.9818`（56 次调用 / 46 项断言；非管理员文件符号链接跳过）与 PowerShell `7.6.10`（57 次调用 / 46 项断言）均通过，并完成涵盖粗粒拆包、§7.3 连续直出收口以及真实拆分与合并重规划的虚构夹具与独立子代理演练（见 [2026-12-04-drill.md](docs/reviews/refine-v2-plan-granularity-and-guide/2026-12-04-drill.md)）。因未改包管理器与 Full/Lite，未重跑其余历史套件；外部宿主加载仍未在本机验证。
+
+- 最终干净包验证、发行清单与限制见 [2.2.0 发行准备记录](https://github.com/calvinfungcn/engrelay/blob/v2.2.0/docs/reviews/refine-v2-plan-granularity-and-guide/release-preparation.zh-CN.md)。
+
 ## 2.1.0 — 2026-11-27
 
 - EngRelay v2 变更级接力：统一 `engrelay` Skill 新增 `review proposal [<change-id>]`、`fix proposal [<change-id>]`、`review change [<change-id>]` 与 `fix change [<change-id>]`。报告为追加式，固定位于 `.ai/relay/<change-id>/review-proposal.md` 与 `review-change.md`，跨轮保留历次轮次与失败签名。

@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.1.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.1.0) · [MIT License](LICENSE)
+**Version 2.2.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.2.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default, 2.0)
 
@@ -18,7 +18,7 @@ Fresh installs now default to **v2** (`WorkflowMode=optional`, `SkillTarget=none
 existing `full` and `lite` installations retain their recorded profile when
 `-WorkflowProfile` is omitted on `Upgrade`, `SetMode`, `Status`, or `CheckVersion`.
 
-- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` / `do` / `review`) plus change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card, a review write allowlist that leaves fixes to the implement session, project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
+- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`) plus change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card, a review write allowlist that leaves fixes to the implement session, project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
 - **Full & Lite (frozen legacy profiles)**: pass `-WorkflowProfile full` or `-WorkflowProfile lite` explicitly for new installs that want the v1 role chain (`docs/ai-collaboration/`) or v1 Lite sequential queue (`docs/engrelay-lite/`).
 
 ```powershell
@@ -195,8 +195,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.1.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.1.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.2.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.2.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 
@@ -296,36 +296,29 @@ fixture files verified. This does not prove host loading or the external ten-min
 
 ## Talk to an agent
 
-### Default v2 workflow (`plan` / `do` / `review`)
+### Default v2 workflow (`plan` / `do` / `review` + change-level review)
 
-Human guide: [EngRelay v2](payload/docs/ai-collaboration/v2/README.md)
+Human guide, full playbooks, and command-chain flowchart: [EngRelay v2](payload/docs/ai-collaboration/v2/README.md)
 ([简体中文](payload/docs/ai-collaboration/v2/README.zh-CN.md)). Start with an active
-OpenSpec change, and read `docs/engrelay/RULES.md` +
-`docs/engrelay/skills/engrelay/SKILL.md` (or let a copied `engrelay` Skill guide you):
+OpenSpec change, and use `/engrelay ...` (Antigravity / Cursor / Claude) or `$engrelay ...`
+(Codex CLI), or read `docs/engrelay/RULES.md` + `docs/engrelay/skills/engrelay/SKILL.md`:
 
-```text
-Use EngRelay v2: read docs/engrelay/RULES.md and docs/engrelay/skills/engrelay/SKILL.md,
-then run plan for openspec/changes/<change-id>/.
-```
+| Command | Mode | Typical Use |
+| --- | --- | --- |
+| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review → `.ai/relay/<id>/review-proposal.md` |
+| `fix proposal [<change-id>]` | Proposal revise | Edit `openspec/changes/<id>/*` only + append feedback |
+| `plan <change-id>` | Orchestrate | Slice 2–5 coarse WPs (`100%` weight + `flowchart LR` graph) |
+| `do [<change-id>] <WP-XX>` | Execute / Fix | Continuous work, `<= 15`-line Checkpoint switch, or fix `BLOCKER`s |
+| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review & post-repair verification (read-only on code) |
+| `review change [<change-id>]` | Whole-change review | Independent pre-archive / end-to-end review → `.ai/relay/<id>/review-change.md` |
+| `fix change [<change-id>]` | Change fix | Fix confirmed defects, verify, append feedback (no auto-commit/archive) |
 
-```text
-Use EngRelay v2: read .ai/relay/<change-id>/board.md and wp-01.md, then run do WP-01.
-```
-
-```text
-Use EngRelay v2: in an independent session, run review WP-01 against
-.ai/relay/<change-id>/board.md and wp-01.md.
-```
-
-Cross-session cards keep the change id (`do <change-id> WP-01`, `review <change-id> WP-01`). Shorthand `do WP-01` / `review WP-01` uses `.ai/relay/CURRENT` when that one-line pointer is valid.
-
-OpenSpec proposals and whole changes use the same unified Skill with fixed append-only reports:
-
-```text
-Use EngRelay v2: in an independent session, run review proposal <change-id>.
-Fix findings in the planning session with fix proposal <change-id>.
-Before archive or commit, run review change <change-id> in an independent session.
-```
+Common tips:
+- Cross-session `Next Step` cards always pin `<change-id>` (`do <change-id> WP-01`, `review <change-id> WP-01`); shorthand uses valid `.ai/relay/CURRENT`.
+- **Empty-gate fast path**: `Risk=S` without explicit review closes directly in one session regardless of `C1–C5` difficulty.
+- **Quota pause**: say `"Low on quota, save WP-02 checkpoint"` mid-WP to pause cleanly without triggering review, then run `do <change-id> WP-02` on another platform.
+- **Coarse milestones & continuous close**: keep tightly coupled single-repo layers as one `L / 可断点` WP, or run independent `review change <change-id>` after continuous work (mirrored to `board.md` per §7.3).
+- **Lessons (`docs/solutions/`)**: capture pitfalls ad-hoc in plain language (`"Record this fix in docs/solutions/<topic>.md"`); future `plan` runs read it automatically.
 
 `review proposal` and `review change` write only their `.ai/relay/<change-id>/review-*.md` report (plus the pointer when the call resolves a target); they never edit OpenSpec, product, or test files. `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` fixes confirmed defects, runs targeted checks, and never commits, archives, or releases. A fix is refused with zero writes when the report is missing, already `PASS`, or blocked without recorded authorization.
 
