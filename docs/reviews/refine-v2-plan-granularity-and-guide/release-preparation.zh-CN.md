@@ -14,4 +14,19 @@
 
 ## 干净候选包验证
 
-发行准备目标为 2.2.0。先提交源码，再以 `git archive` 干净导出；仅在一次性 staging 包运行 `-Version 2.2.0 -ForRelease` 生成 `snapshot.json`。最终干净包结果及输入标识将在发布前补录。包检查不能证明外部 Codex/Cursor/Claude 宿主实际加载、真实额度切换、token 节省或所有 Agent 遵从。Mermaid 仅作静态检查，未运行渲染器。
+源码提交：`cf562564afb92127d23f2295fc76fee1f4bd8a08`。在 `%TEMP%` 新建 GUID 目录并用 `git archive HEAD` 导出。仅在该一次性 staging 包运行 `scripts/update-snapshot.ps1 -Version 2.2.0 -ForRelease`。两个宿主分别使用字节相同的独立副本，日志保存在包外。
+
+| 套件 | Windows PowerShell 5.1.26100.9818 | PowerShell 7.6.10 |
+| --- | --- | --- |
+| `test-v2-workflow.ps1` | PASS：56 次调用 / 46 项检查，0 失败，exit 0 | PASS：57 次调用 / 46 项检查，0 失败，exit 0 |
+| `test-public-package.ps1` | PASS：7 次调用，2 项通过 / 1 项历史用例跳过，exit 0 | PASS：7 次调用，2 项通过 / 1 项历史用例跳过，exit 0 |
+
+PS 5.1 因需要管理员权限而跳过文件符号链接用例；PS 7 执行了该用例。两个宿主均执行目录 junction 检查。未提供可选的冻结 v1.6.1 输入。因包管理器及旧配置载荷未改动，未重复 Full/Lite/profile 历史套件；v2 套件已检查不自动切换配置的兼容性。这些结果不能证明与所有历史包兼容。
+
+快照 SHA256：`f0baa034d8a3bcb5a55527141ec92bcf67fcf774863d6ef0b2626d9491b04710`。清单含 89 个文件、共 1,431,795 字节；完整包连同 `snapshot.json` 共 90 个文件。两个宿主副本在测试后均保持精确文件集、大小、哈希及快照字节不变。经测快照在发行元数据提交中拷回源码。最终 HEAD 的 ZIP 必须逐字节匹配该经测清单与快照，附带 `SHA256SUMS`；上传草稿资产后下载核对哈希，再公开发布。OpenSpec 和 Review 记录通过 `.gitattributes` 保持仅供源码仓使用。
+
+## 脱敏与验证限制
+
+已对暂存的变更文件扫描私有本机路径、文件 URL、凭据特征、私钥头及原始私有证据引用。唯一路径例外为既有的虚构 `your-project` 安装示例；无未解决命中，也未跟踪运行态或本机工具目录。变更 Markdown 的本地文件链接与 `git diff --cached --check` 均通过。这是有界审计，不是穷尽秘密扫描；没有引入新的第三方文本。
+
+包检查不能证明外部 Codex/Cursor/Claude 宿主实际加载、真实额度切换、token 节省、所有 Agent 遵从或业务验收。Mermaid 仅作静态检查，未运行渲染器。既有虚构演练保留其实际工具/模型及独立性限制。没有将包安装到源码仓或真实项目。发布核对后清理临时构建、测试日志和下载目录。
