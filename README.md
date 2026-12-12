@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.2.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.2.0) · [MIT License](LICENSE)
+**Version 2.3.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.3.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default, 2.0)
 
@@ -18,7 +18,8 @@ Fresh installs now default to **v2** (`WorkflowMode=optional`, `SkillTarget=none
 existing `full` and `lite` installations retain their recorded profile when
 `-WorkflowProfile` is omitted on `Upgrade`, `SetMode`, `Status`, or `CheckVersion`.
 
-- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`) plus change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card, a review write allowlist that leaves fixes to the implement session, project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
+- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`), whole-change & direct no-`plan` `finish [<change-id>]` (`.ai/relay/<change-id>/finish.md`, preserving §1 `H` risk floor, Reopen-on-Edit for affected done items, and matching/covered `review change PASS` mirroring), change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports, execution-lane one-step `(a)` repair vs review-lane read-only stop, non-self-referential `do` upstream-defect routing, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card (recommending `finish <change-id>` as primary when only 1 WP remains), project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
+- **Finish gates**: a matching partial `review change PASS` closes only the acceptance it covers, then `finish` continues implementing uncovered work; M/H risk or explicit review requirements still route to independent review. H risk keeps its required independent review and post-repair verification. These checks and fictional drills do not establish external host loading.
 - **Full & Lite (frozen legacy profiles)**: pass `-WorkflowProfile full` or `-WorkflowProfile lite` explicitly for new installs that want the v1 role chain (`docs/ai-collaboration/`) or v1 Lite sequential queue (`docs/engrelay-lite/`).
 
 ```powershell
@@ -195,8 +196,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.2.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.2.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.3.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.3.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 

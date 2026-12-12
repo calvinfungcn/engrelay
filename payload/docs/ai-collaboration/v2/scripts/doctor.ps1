@@ -92,6 +92,9 @@ try {
         $reviews=@(Get-ChildItem -LiteralPath $relayRoot -Filter 'review-*.md' -Recurse -File)
         foreach ($r in $reviews) { $null=Safe-Path $root ($r.FullName.Substring($root.Length+1).Replace('\','/')) }
         Write-Output "Change review reports found=$($reviews.Count); read-only inspected."
+        $finishes=@(Get-ChildItem -LiteralPath $relayRoot -Filter 'finish.md' -Recurse -File)
+        foreach ($f in $finishes) { $null=Safe-Path $root ($f.FullName.Substring($root.Length+1).Replace('\','/')) }
+        Write-Output "Finish closeout records found=$($finishes.Count); read-only inspected."
         $currentFull=Join-Path $relayRoot 'CURRENT'
         if (Test-Path -LiteralPath $currentFull) {
             $null=Safe-Path $root '.ai/relay/CURRENT'
@@ -102,10 +105,15 @@ try {
             $changeDir=Safe-Path $root ('openspec/changes/'+$id)
             $reviewProposal=Safe-Path $root ('.ai/relay/'+$id+'/review-proposal.md')
             $reviewChange=Safe-Path $root ('.ai/relay/'+$id+'/review-change.md')
+            $finishFile=Safe-Path $root ('.ai/relay/'+$id+'/finish.md')
             if (Test-Path -LiteralPath $board -PathType Leaf) { Write-Output "Active relay change=$id (valid)" }
             elseif ($id -ne 'archive' -and (Test-Path -LiteralPath $changeDir -PathType Container) -and
                 ((Test-Path -LiteralPath $reviewProposal -PathType Leaf) -or (Test-Path -LiteralPath $reviewChange -PathType Leaf))) {
                 Write-Output "Active relay change=$id (valid: change review, no board yet)"
+            }
+            elseif ($id -ne 'archive' -and (Test-Path -LiteralPath $changeDir -PathType Container) -and
+                (Test-Path -LiteralPath $finishFile -PathType Leaf)) {
+                Write-Output "Active relay change=$id (valid: direct finish, no board)"
             }
             else { Write-Output "Active relay pointer stale: $id (board.md missing)" }
         }

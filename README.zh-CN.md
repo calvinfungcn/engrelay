@@ -8,7 +8,7 @@ EngRelay 取自 Engineering + Relay，意为工程接力。它为已有代码库
 Agent 提供角色提示词、任务和交接模板、按风险引入的独立审查，以及检查交付
 证据的工具。
 
-**版本 2.2.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.2.0) · [MIT 许可证](LICENSE)
+**版本 2.3.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.3.0) · [MIT 许可证](LICENSE)
 
 ## 工作流配置（默认 v2，2.0）
 
@@ -16,7 +16,8 @@ Agent 提供角色提示词、任务和交接模板、按风险引入的独立�
 未安装项目现在默认安装 **v2**（`WorkflowMode=optional`、`SkillTarget=none`）；
 已安装 `full` 或 `lite` 的项目在执行省略 `-WorkflowProfile` 的 `Upgrade`、`SetMode`、`Status` 或 `CheckVersion` 时，继续保留各自既有配置，不隐式转换。
 
-- **v2（新安装默认）**：面向 OpenSpec 与多平台小额度订阅的极简接力协议（`docs/engrelay/RULES.md` + 单一统一 `engrelay` Skill，核心正文硬上限 ≤ 150 行），包含三动作闭环（`plan` 拆 2–5 个粗粒里程碑附 `100%` `占比` 与 `mermaid flowchart LR` 拓扑图 / `do` / `review`），另加变更级 `review|fix proposal|change` 与固定 `review-proposal.md` / `review-change.md` 报告、正交的**风险门禁（`S|M|H`）**与**难度×体量评估（`C1–C5` × `XS|S|M|L` × `可断点|建议连续`）**、≤15 行无仪式断点、2 轮硬断路器、按变更隔离的 `.ai/relay/<change-id>/`、单行 `.ai/relay/CURRENT` 简写指针、固定五行 `Next Step` 推荐卡、把修复留在实施会话的审查写入白名单、项目自有 `docs/engrelay.config.md` 以及可选单一宿主 `SkillTarget` 复制。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
+- **v2（新安装默认）**：面向 OpenSpec 与多平台小额度订阅的极简接力协议（`docs/engrelay/RULES.md` + 单一统一 `engrelay` Skill，核心正文硬上限 ≤ 150 行），包含 WP 三动作闭环（`plan` 拆 2–5 个粗粒里程碑附 `100%` `占比` 与 `mermaid flowchart LR` 拓扑图 / `do` / `review`）、整单收口与无 `plan` 直出 `finish [<change-id>]`（`.ai/relay/<change-id>/finish.md`，无看板沿用 §1 `H` 下限、波及已完成项前先重开并保留历史、输入匹配且覆盖范围的 `review change PASS` 无重审镜像）、变更级 `review|fix proposal|change` 与固定 `review-proposal.md` / `review-change.md` 报告、执行车道一步 `(a)` 授权即修对比审查车道只读停机、`do` 遇上游缺陷防自指路由、正交的**风险门禁（`S|M|H`）**与**难度×体量评估（`C1–C5` × `XS|S|M|L` × `可断点|建议连续`）**、≤15 行无仪式断点、2 轮硬断路器、按变更隔离的 `.ai/relay/<change-id>/`、单行 `.ai/relay/CURRENT` 简写指针、固定五行 `Next Step` 推荐卡（仅剩最后 1 个 WP 时主荐 `finish <change-id>`）、项目自有 `docs/engrelay.config.md` 以及可选单一宿主 `SkillTarget` 复制。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
+- **整单收口门禁**：输入匹配的部分 `review change PASS` 仅关闭其覆盖的验收，随后 `finish` 会继续实施未覆盖的工作；M/H 风险或显式审查要求仍须转交独立审查。H 风险仍须独立审查及修复后独立验证。上述检查与虚构演练不证明外部宿主加载。
 - **Full 与 Lite（冻结兼容配置）**：若新项目明确需要 v1 角色链（`docs/ai-collaboration/`）或 v1 Lite 顺序队列（`docs/engrelay-lite/`），可在安装时显式传入 `-WorkflowProfile full` 或 `-WorkflowProfile lite`。
 
 ```powershell
@@ -129,7 +130,7 @@ Lite 项目配置和运行态在升级／卸载后仍保留；普通包文件继
 使用可信完整包，放在业务项目以外的独立目录。先备份目标项目规则，读取其
 现有 Agent 指令。新项目示例：
 
-从发行页面下载 `engrelay-2.2.0.zip`，解压后进入 `engrelay-2.2.0` 目录执行命令。
+从发行页面下载 `engrelay-2.3.0.zip`，解压后进入 `engrelay-2.3.0` 目录执行命令。
 保留完整包原样；额外工具文件或字节修改会使它与清单不匹配。仓库源码仅在
 实际文件集合和字节与 `snapshot.json` 完全一致时，也可作为安装源。
 

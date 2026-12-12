@@ -2,6 +2,23 @@
 
 [English](CHANGELOG.md)
 
+## 2.3.0 — 2026-12-12
+
+- 最终干净发行包验证、发行清单与限制记录在[2.3.0 发布准备说明](https://github.com/calvinfungcn/engrelay/blob/v2.3.0/docs/reviews/add-v2-finish-closeout-command/release-preparation.zh-CN.md)。
+
+- EngRelay v2 新增 `finish [<change-id>]` 整单收口与无 `plan` 直出执行（`add-v2-finish-closeout-command`）：
+  - 在统一 `engrelay` Skill（`RULES.md` §3b 与 `skills/engrelay/SKILL.md`）加入 `finish [<change-id>]`，将 `<= 60` 行执行摘要与可选 `<= 15` 行额度 `Checkpoint` 写入隔离运行态 `.ai/relay/<change-id>/finish.md`。
+  - 同时支持规划后整单收口（完成剩余任务并就地修复跨 WP 联调缺陷）与无 `board.md` 的直接实施；无看板时严格继承 §1 `H` 分类下限（鉴权、安全、资金、数据完整性、跨系统契约、迁移或发布门禁必为 `H`，严禁降级为 `M` 或 `S`）与 `> L` / 跨仓改走 `plan` 指引。
+  - 新增**就地修复重开（Reopen-on-Edit）**：若 `finish` 修复波及既有 `[x] done` 上游验收，在暂停 `Checkpoint` 或转入 `review change` 前必须**仅重开受影响验收**（`board.md` 表格 `Status` 恢复 `[~] in_progress`、刷新 Mermaid 节点、从顶部 `进度估算` 扣减权重、在 `Progress Ledger` 将旧 `PASS` 标为已失效但保留历史计数与失败签名，并撤销受影响 `tasks.md` 勾选），要求后续 `review change` 同时覆盖上游修复与剩余任务。
+  - 强化 `PASS` 镜像与续做护栏：仅当全部验收已被输入匹配的独立 `review change PASS` 覆盖并闭合时才走纯镜像收口（不动代码、`Command: none`）；面对部分 `PASS` 时先闭合已覆盖子集（严禁强刷 `100%`）并继续实施未覆盖的剩余未完成任务，同时按实际改动重评受影响证据/重开与审查门禁（`PASS` 后输入漂移拒绝镜像；`H` 级仅凭自检不可关闭）。
+- 接力手感与路由优化：
+  - 末包主荐 `finish`：当 `board.md` 仅剩最后 1 个就绪 WP 时，`Next Step` 主推荐 `Command: finish <change-id>`、备选 `Alternate: do <change-id> <WP-XX>`；`review proposal PASS` 增补 `Alternate: finish <change-id>`。
+  - 执行车道一步 `(a)` 授权即修对比审查车道只读停机：`review` 会话收到 `(a)` 后仍只记录并停机；执行车道（`do` / `finish` / `fix`）在会话内明确收到 `(a)` 时，保留原累计计数记录后当场完成受限修复再转独立审查。未授权 `[~] blocked` 仍严格零写入拒绝（`CURRENT` 不变）并输出 `Command: Wait`。
+  - `do` 防自指路由：当 `do <change-id> <WP-XX>` 因上游 `WP-YY` 缺陷拒绝跨包改码时，导向 `do <change-id> <WP-YY>`（`Alternate: finish <change-id>`）或 `Command: Wait`，严禁输出自指 `Command: do <change-id> <WP-XX>`。
+- 只读 `doctor.ps1` 与双语文档：新增 `.ai/relay/*/finish.md` 的 `Safe-Path` 只读扫描（`Finish closeout records found=...`）与无看板直出 `CURRENT` 识别（`Active relay change=<id> (valid: direct finish, no board)`），重解析点/软链严格零写入退出 1；同步 `v2/README*.md`（8 命令速查表、最新 Mermaid 流程图与实战剧本）及根 `README*.md`。
+- 行数预算：`RULES.md` 66 行加 `engrelay/SKILL.md` 65 行合计 **`131/150`** 逻辑行；`agent-rules.md` 仍为 `10/18` 行；v2 10 文件固定投影不变。
+- 发布前工作树证据：在最终 `payload/` 规则、脚本与文档落盘后，使用一次性 `git archive` 叠加工作树文件的 staging 包运行 `test-v2-workflow.ps1`，Windows PowerShell `5.1.26100.9818`（`62 次调用 / 48 项断言`，非管理员文件符号链接跳过）与 PowerShell `7.6.10`（`64 次调用 / 48 项断言`）均通过，且 `test-workflow-profiles.ps1` 在两台宿主均通过（各 `83 次调用 / 32 项断言`；根目录 `snapshot.json` 未改动）。`%TEMP%` 虚构夹具独立子代理演练记录见 [2026-12-09-drill.md](https://github.com/calvinfungcn/engrelay/blob/v2.3.0/docs/reviews/add-v2-finish-closeout-command/2026-12-09-drill.md)。外部宿主加载仍未在本机验证。
+
 ## 2.2.0 — 2026-12-04
 
 - EngRelay v2 `plan` 拆包粒度与看板可视化：明确 `L` 为单仓内聚且可独立有界审查的里程碑上限（`可断点` 允许靠 `<= 15` 行 `Checkpoint` 跨多个额度窗口接力，而不横切为局部串行 `H` 碎包），建议拆为 2–5 个粗粒度里程碑 WP；跨仓/多阶段/可隔离 `S` 子集或无法有界审查的 `> L` 巨包仍必拆且严禁改标 `L` 规避；明确单仓连续实施配合独立 `review change` 与 §7.3 镜像收口。

@@ -94,7 +94,7 @@ EngRelay v2 SHALL 提供精简规则 `docs/engrelay/RULES.md` 与单一统一 Sk
 
 ### Requirement: Platform-native continuous execution and lightweight checkpointing
 
-在 `do` 模式下，当前平台 SHALL 在所属 WP 范围内连续完成局部设计、编码、针对性测试与自简 diff，退出时向 `.ai/relay/<change-id>/wp-XX.md` 写入不超过 60 行摘要并报告 `DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`。仅当该 WP 适用的独立审查/验证要求为空（风险保持 `S` 且无显式审查要求）时允许直接关闭。若发现实际风险高于计划，MUST 立即刷新风险与门禁，不得以 `DONE_WITH_CONCERNS` 自关。额度不足时追加 ≤15 行断点；遇 `BLOCKED` 必须换策略。
+在 `do` 模式下，当前平台 SHALL 在所属 WP 范围内连续完成局部设计、编码、针对性测试与自简 diff，退出时向 `.ai/relay/<change-id>/wp-XX.md` 写入不超过 60 行摘要并报告 `DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`。仅当该 WP 适用的独立审查/验证要求为空（风险保持 `S` 且无显式审查要求）时允许直接关闭；若发现实际风险高于计划，MUST 立即刷新风险与门禁，不得以 `DONE_WITH_CONCERNS` 自关。若联调发现源自上游 WP 的范围外缺陷，MUST 拒绝跨包越界修改并导向可执行命令，严禁回指自指 `do <change-id> <WP-XX>`。额度不足时追加 ≤15 行断点；遇 `BLOCKED` 必须换策略。
 
 #### Scenario: Quota exhaustion triggers lightweight checkpoint without review
 
@@ -115,6 +115,11 @@ EngRelay v2 SHALL 提供精简规则 `docs/engrelay/RULES.md` 与单一统一 Sk
 
 - **WHEN** 风险保持为 `S` 且无显式审查要求的 WP 完成编码与必跑验证且全部通过
 - **THEN** 执行者记录精简摘要并将 `board.md` 中该 WP 状态更新为 `[x] done`，直接关闭而不派发独立审查
+
+#### Scenario: Upstream WP defect in do refuses cross-WP edit without self-referential command
+
+- **WHEN** 下游 `do <change-id> <WP-XX>` 在联调中定位到源自上游 `WP-YY` 的实现缺陷，且按范围边界拒绝越界修改上游代码
+- **THEN** 执行者记录已取得证据与定位结论后停在未完成态，`Next Step` 严禁输出自指的 `Command: do <change-id> <WP-XX>`，而 MUST 根据上游预算分别路由至可执行的 `do <change-id> <WP-YY>`、`finish <change-id>`，或在 `WP-YY` 已阻塞时输出 `Command: Wait`
 
 ### Requirement: Scoped entry points and consequence-sized independent review
 
@@ -171,7 +176,7 @@ v2 SHALL 明确区分“代码审查通过（`review PASS`）”与“OpenSpec �
 
 ### Requirement: Hard two-round circuit breaker and cumulative acceptance history
 
-每个 WP 及变更级审查最多允许 2 轮自治复核。第 2 轮核验原 `BLOCKER` 与修复影响面新引入的实质 `BLOCKER`（禁升 `NOTE`）；未解决或两次同一签名 MUST 立即标为 `[~] blocked`（`product|harness`）。累计计数与失败签名绑定未完成映射验收，SHALL NOT 因重 `plan`、拆分、改名、换平台或在 WP 与 `review change`/`fix change` 间切换而清零，也不将不相关验收或阶段强行合并。
+每个 WP 及变更级审查最多允许 2 轮自治复核。第 2 轮核验原 `BLOCKER` 与修复影响面新引入的实质 `BLOCKER`（禁升 `NOTE`）；未解决或两次同一签名 MUST 立即标为 `[~] blocked`（`product|harness`）。累计计数与失败签名绑定未完成映射验收，SHALL NOT 因重 `plan`、拆分、改名、换平台或在 WP、`finish` 与 `review change`/`fix change` 间切换而清零，也不将不相关验收或阶段强行合并。
 
 #### Scenario: Round 2 rejects fix-introduced P1 regression
 
@@ -193,9 +198,14 @@ v2 SHALL 明确区分“代码审查通过（`review PASS`）”与“OpenSpec �
 - **WHEN** `review change <change-id>` 将某未完成映射验收标为 `[~] blocked` 且未获 `(a)` 授权（或 `harness` 前置未恢复）
 - **THEN** 返回或新开对应 WP 执行 `do <change-id> <WP-XX>` 时 MUST 继承该未完成验收的阻塞与累计历史，未获明确 `(a)` 授权或未核验恢复前不得绕过执行
 
+#### Scenario: Switching from blocked WP or change review to finish inherits cumulative history
+
+- **WHEN** 某未完成映射验收已在 WP `review` 或 `review change` 中累计失败签名并进入 `[~] blocked`，操作者切往 `finish <change-id>`
+- **THEN** `finish` MUST 继承该同一验收的原累计 verdict 计数与阻塞限制，不因更换为整单收口模式而清零或重获 2 轮自治修复预算
+
 ### Requirement: Explicit recovery from blocked state
 
-从 `[~] blocked` 恢复执行 SHALL 遵循可核查授权：`harness` 类环境或工具故障在确认恢复条件已真实满足后，可恢复执行受阻检查；`product` 缺陷或达到两轮上限的阻塞 MUST 经负责人明确处置（有限追加一次修复/复核额度、明确延后并保留 OpenSpec 未勾选，或有限接受已知限制）。有限接受已知限制 MUST 独立记录限制条件，SHALL NOT 伪记为必需技术验证已通过。
+从 `[~] blocked` 恢复执行 SHALL 遵循可核查授权：`harness` 类环境或工具故障在确认恢复条件已真实满足后，可恢复执行受阻检查；`product` 缺陷或达到两轮上限的阻塞 MUST 经负责人明确处置（有限追加一次修复/复核额度、明确延后并保留 OpenSpec 未勾选，或有限接受已知限制）。审查会话收到 `(a)` 后仍只记录并停机；执行车道会话（`do`/`finish`/`fix`）在会话内获显式 `(a)` 授权时，MUST 保留原累计计数记录该授权并在同会话直接完成受限修复。有限接受已知限制 MUST 独立记录限制条件，SHALL NOT 伪记为必需技术验证已通过。
 
 #### Scenario: Owner grants bounded extra cycle for blocked WP
 
@@ -207,9 +217,14 @@ v2 SHALL 明确区分“代码审查通过（`review PASS`）”与“OpenSpec �
 - **WHEN** 负责人明确决定接受某项已知非致命限制而非继续修复
 - **THEN** 看板与 WP 记录标明“负责人有限接受（含具体未验证/限制范围）”，不得将其记为必需技术验证通过
 
+#### Scenario: Execution session records explicit in-session (a) authorization and executes bounded fix directly
+
+- **WHEN** 处于执行车道（`do`、`finish`、`fix proposal` 或 `fix change`）的会话遇到待授权 `[~] blocked`，随后负责人在该会话调用或同会话后续消息中明确授予有限追加 `(a)` 范围
+- **THEN** 执行会话 MUST 在保留原累计 verdict 与失败签名历史的前提下记录该 `(a)` 授权，并在当前同一会话内立即完成该有限范围内的修复与对应自检，再输出指向独立 `review` 会话的推荐卡，不得仅写日志后空转退回等待下一轮人工重启
+
 ### Requirement: Isolated per-change state and optional diagnostics
 
-EngRelay v2 运行态（含 `board.md`、`wp-XX.md`、`review-proposal.md` 与 `review-change.md`）SHALL 排除在 Git 外并隔离于 `full`/`lite`；`docs/engrelay.config.md` 留空不阻塞也不跳过验收。v2 SHALL 先按活动变更身份解析并锁定单行 `.ai/relay/CURRENT`（不以报告存在与否过滤目标），仅在命令准入通过后才写 `CURRENT`，缺失/失效且多候选列候选停机，不自动激活流程，`doctor.ps1` 严格零写入。
+EngRelay v2 运行态（含 `board.md`、`wp-XX.md`、`finish.md`、`review-proposal.md` 与 `review-change.md`）SHALL 排除在 Git 外并隔离于 `full`/`lite`；`docs/engrelay.config.md` 留空不阻塞也不跳过验收。v2 SHALL 先按活动变更身份解析并锁定单行 `.ai/relay/CURRENT`（`finish` 与变更级命令使用活动 `openspec/changes/<id>/` 或 `board.md`，不以报告过滤），仅准入通过后写 `CURRENT`，缺失/失效且多候选停机，不自动激活流程，`doctor.ps1` 严格零写入。
 
 #### Scenario: Multiple OpenSpec changes stay isolated
 
@@ -256,14 +271,19 @@ EngRelay v2 运行态（含 `board.md`、`wp-XX.md`、`review-proposal.md` 与 `
 - **WHEN** `.ai/relay/CURRENT` 格式安全合法且尚无 `.ai/relay/<id>/board.md`，对比“存在 `openspec/changes/<id>/` 与 `.ai/relay/<id>/review-proposal.md`（或 `review-change.md`）”与“缺少活动变更目录或报告均不存在”以及“路径含重解析点/穿越”执行 `doctor.ps1`
 - **THEN** 前者输出有效的 `plan` 前变更审查指针状态（退出 0，严格零写入）；缺少对应活动锚点仍输出非致命失效提示 `board.md missing`（退出 0，零写入）；若 `.ai/relay/CURRENT`、`openspec/changes/<id>` 或报告路径触发 `Safe-Path` 重解析点/越界检查则立即拒绝（退出 1，零写入）
 
+#### Scenario: Doctor inspects finish.md and recognizes direct no-plan CURRENT pointer read-only
+
+- **WHEN** `.ai/relay/CURRENT` 格式安全合法且无 `.ai/relay/<id>/board.md`，对比“存在 `openspec/changes/<id>/`（非 `archive/`）与 `.ai/relay/<id>/finish.md`”与“缺少活动变更目录”以及“`.ai/relay/*/finish.md` 或相关路径含重解析点/连接点/符号链接”执行 `doctor.ps1`
+- **THEN** 前者只读巡检 `finish.md` 计数并输出有效的无 `plan` 直出指针状态（退出 0，严格零写入）；缺少对应活动锚点输出非致命失效提示（退出 0，零写入）；任何路径触发 `Safe-Path` 重解析点或越界检查均立即拒绝（退出 1，零写入）
+
 #### Scenario: Change-level review files never auto-activate workflow
 
-- **WHEN** 项目 `WorkflowMode` 为 `optional`，工作区已存在 `.ai/relay/<change-id>/review-proposal.md`、`review-change.md` 或 `.ai/relay/CURRENT`，用户运行未显式选择 EngRelay 的任务
+- **WHEN** 项目 `WorkflowMode` 为 `optional`，工作区已存在 `.ai/relay/<change-id>/review-proposal.md`、`review-change.md`、`finish.md` 或 `.ai/relay/CURRENT`，用户运行未显式选择 EngRelay 的任务
 - **THEN** Agent 不得自动激活 EngRelay，也不得改写上述文件或 `.ai/relay/CURRENT`
 
 ### Requirement: Actionable next-step recommendation card
 
-每次 `plan`、`do`、`review`、`review proposal|change` 与 `fix proposal|change` 结束时，Agent SHALL 输出固定五行正文（`Primary`、`Command`、`Axes`、`Gate`、`Alternate`）的 `Next Step` 推荐卡（仅作建议，SHALL NOT 自动启动下一会话、越权执行或自授额度），给出唯一首选动作（备选或 `none`），跨会话命令 MUST 携带固定 `<change-id>` 且严格区分已授权恢复与待决定阻塞。
+每次 `plan`、`do`、`finish`、`review`、`review proposal|change` 与 `fix proposal|change` 结束时，Agent SHALL 输出固定五行正文（`Primary`、`Command`、`Axes`、`Gate`、`Alternate`）的 `Next Step` 推荐卡（仅作建议，SHALL NOT 自动启动下一会话、越权执行或自授额度），给出唯一单命令首选动作（备选或 `none`），跨会话命令 MUST 携带固定 `<change-id>` 且严格区分已授权恢复与待决定阻塞。
 
 #### Scenario: Next step after do completion with active review gate
 
@@ -287,18 +307,28 @@ EngRelay v2 运行态（含 `board.md`、`wp-XX.md`、`review-proposal.md` 与 `
 
 #### Scenario: Next step after plan or WP completion recommends ready unblocked WPs
 
-- **WHEN** `plan` 完成初始化，或某 WP 标为 `[x] done` 后需要推进下一项工作
+- **WHEN** `plan` 完成初始化，或某 WP 标为 `[x] done` 后看板仍余 2 个及以上未完成 WP 需要推进
 - **THEN** `Next Step` 推荐卡给出依赖已全部 `[x] done` 的唯一首选 WP（携带显式 `do <change-id> <WP-XX>` 命令与四轴决策字段），其余并行就绪 WP 标为可选备选；若全部 WP 已收口或均因未决阻塞等待裁决，则如实汇报收口或待决定状态
+
+#### Scenario: Last remaining WP recommends finish as primary command with do as alternate
+
+- **WHEN** 某 WP 标为 `[x] done`（或 `plan` 仅生成 1 个未完成 WP），且当前 `board.md` 仅剩最后 1 个依赖就绪、未阻塞的未完成 WP（`<WP-XX>`）
+- **THEN** `Next Step` 推荐卡将主 `Command` 设为单一可复制命令 `finish <change-id>`，并将 `do <change-id> <WP-XX>` 设为 `Alternate`
+
+#### Scenario: Next step after finish routes across checkpoint, review change, direct close, and Wait
+
+- **WHEN** `finish <change-id>` 因额度断点停止、完成含 `M`/`H`/显式门禁待独立审查的实现、完成空门禁 `S` 自关或镜像 `review change PASS` 收口，或因未授权阻塞停机
+- **THEN** `Next Step` 推荐卡始终保持五行正文且跨会话命令固定携带 `<change-id>`：断点续跑输出 `Command: finish <change-id>`（不启动审查）；存在 `M`/`H` 或显式门禁输出 `Command: review change <change-id>`；空门禁 `S` 直关或已按 §7.3 镜像 `PASS` 收口输出 `Command: none`；未授权/未核验 `[~] blocked` 输出 `Command: Wait`
 
 #### Scenario: Next step for proposal review routes between fix proposal, re-review, and plan
 
 - **WHEN** `review proposal <change-id>` 输出预算内 `FIX REQUIRED`、已确认 `(a)` 授权、未授权/未核验 `[~] blocked` 或 `PASS`，或 `fix proposal <change-id>` 完成修订后退出
-- **THEN** `Next Step` 始终保持五行正文且命令固定携带 `<change-id>`：可修复分支推荐 `fix proposal <change-id>`，`fix proposal` 完成推荐切回同一审查会话执行 `review proposal <change-id>`，未授权/未核验 `[~] blocked` 使用 `Command: Wait`（禁止输出可执行 `fix`），`review proposal PASS` 首选推荐 `plan <change-id>`
+- **THEN** `Next Step` 始终保持五行正文且命令固定携带 `<change-id>`：可修复分支推荐 `fix proposal <change-id>`，`fix proposal` 完成推荐切回同一审查会话执行 `review proposal <change-id>`，未授权/未核验 `[~] blocked` 使用 `Command: Wait`（禁止输出可执行 `fix`），`review proposal PASS` 主 `Command` 为 `plan <change-id>` 且 `Alternate` 为 `finish <change-id>`
 
 #### Scenario: Next step for change implementation review routes between fix change, re-review, and owner close-out
 
 - **WHEN** `review change <change-id>` 输出预算内 `FIX REQUIRED`、已确认 `(a)` 授权、未授权/未核验 `[~] blocked` 或 `PASS`，或 `fix change <change-id>` 完成核对修复后退出
-- **THEN** `Next Step` 始终保持五行正文且命令固定携带 `<change-id>`：可修复分支推荐 `fix change <change-id>`，`fix change` 完成推荐切回同一审查会话执行 `review change <change-id>`，未授权/未核验 `[~] blocked` 使用 `Command: Wait`（禁止输出可执行 `fix` 或原样重跑），`review change PASS` 输出 `Command: none` 并交由负责人决定是否执行 OpenSpec 归档/提交/发版
+- **THEN** `Next Step` 始终保持五行正文且命令固定携带 `<change-id>`：可修复分支推荐 `fix change <change-id>`，`fix change` 完成推荐切回同一审查会话执行 `review change <change-id>`，未授权/未核验 `[~] blocked` 使用 `Command: Wait`（禁止输出可执行 `fix` 或原样重跑），`review change PASS` 若仍有 `board.md` 或 `tasks.md` 待镜像收口则输出 `Command: finish <change-id>`，均已收口则输出 `Command: none` 并交由负责人决定是否执行 OpenSpec 归档/提交/发版
 
 ### Requirement: Change-level proposal and implementation review relay
 
@@ -333,3 +363,37 @@ EngRelay v2 SHALL 在统一 `engrelay` Skill 内提供 `review proposal [<change
 
 - **WHEN** `.ai/relay/CURRENT` 指向提案 A，提案 B 的报告已为 `PASS` 或未授权 `[~] blocked`，用户显式执行 `fix change B`；或 `.ai/relay/CURRENT` 不存在且仅有唯一活动变更 B 但其报告不可修复时用户执行简写 `fix change`
 - **THEN** 上述失败准入均 MUST 严格保持 `.ai/relay/CURRENT` 的原始字节或不存在状态及所有项目文件完全不变；只有通过目标身份解析与全部准入校验的 `fix` 才允许按约定更新 `.ai/relay/CURRENT`
+
+### Requirement: Whole-change finish closeout and direct no-plan execution
+
+EngRelay v2 SHALL 在统一 `engrelay` Skill 中提供 `finish [<change-id>]`，支持规划后剩余任务与跨 WP 联调缺陷收口及无看板直出实施（写 `<= 60` 行摘要与 `<= 15` 行断点至 `.ai/relay/<change-id>/finish.md`）。无看板时 MUST 依既有 §1 下限（鉴权/安全/资金/数据/跨系统契约/迁移/发布门禁必为 `H`）评门禁并遵守 `> L` 边界引导；修补波及既有 `[x]` 验收时 MUST 于断点或转审前仅重开受影响验收（保历史计数）并刷新 `tasks.md`/`board.md`；仅空门禁可自关，否则转 `review change`，仅当其 `PASS` 输入匹配且覆盖对应验收时可镜像关闭；未授权阻塞零写入拒绝。
+
+#### Scenario: Direct no-plan finish on M or H change routes to review change and mirrors PASS
+
+- **WHEN** 某活动 OpenSpec 变更未执行 `plan`（无 `board.md`），用户直接调用 `finish <change-id>` 实施涉及鉴权、安全、资金、数据完整性、跨系统契约、迁移或发布门禁的高敏改动，期间 `review change` Round 1 曾报出 `H` 级 `BLOCKER` 且实施者仅完成自检修复，随后再由独立 `review change` 完成修复后独立验证并输出 `PASS`
+- **THEN** `finish` MUST 按 §1 风险下限将该边界判定为 `H`（不得降级为 `M` 或 `S`），写入 `finish.md` 并输出 `Command: review change <change-id>`；`H` 级 `BLOCKER` 修复后仅凭实施者自检不得自关或镜像勾选 `tasks.md`；待独立 `review change` 对 `tasks.md` 保持只读完成修复后独立验证并输出 `PASS` 且当前输入匹配时，再次调用 `finish <change-id>` 方可镜像该 `PASS`（不动产品代码、不触发二次审查）、勾选已满足的 `tasks.md` 条目并输出 `Command: none`
+
+#### Scenario: Direct no-plan finish on empty-gate Risk S change closes directly
+
+- **WHEN** 某活动 OpenSpec 变更未执行 `plan`（无 `board.md`），经评估整体 `Risk` 为 `S` 且无显式审查要求，用户调用 `finish <change-id>` 完成全部改动且必跑自检通过
+- **THEN** `finish` 将评估依据、实际改动范围与通过的自检证据写入 `.ai/relay/<change-id>/finish.md`（`<= 60` 行），勾选已满足的 `tasks.md` 条目，并输出 `Command: none` 直接收口
+
+#### Scenario: Finish after partial plan repairs upstream integration defect in place and closes board on PASS
+
+- **WHEN** 已部分完成 WP 的变更在后续阶段选择 `finish <change-id>`，期间就地修复源自已标为 `[x] done` 的上游 WP 跨包集成缺陷，随后可能进入 `Checkpoint` 暂停或交由 `review change <change-id>` 复核，且变更仍含 `M`/`H` 门禁
+- **THEN** 在暂停断点或进入 `review change` 前，`finish` MUST 仅将受该缺陷及修复波及的映射验收从 `[x] done` 重开为 `[~] in_progress`，同步撤销受影响 `tasks.md` 勾选、将不再匹配的旧 `PASS` 标为已失效（严格保留历史累计计数与失败签名）并刷新 `board.md` 表格 `Status`、对应 Mermaid 节点、`Progress Ledger` 待验收门禁及顶部进度百分比（扣减重开 WP 权重），未受影响的其他 `[x] done` WP 保持关闭；独立 `review change` 须覆盖重开的上游修复及全部剩余任务并输出当前输入匹配的 `PASS` 后，`finish <change-id>` 方可按 §7.3 镜像关闭 `board.md`（至 `100%`）并勾选 `tasks.md`
+
+#### Scenario: Finish refuses stale or partial review change PASS mirroring
+
+- **WHEN** 独立 `review change <change-id>` 输出 `PASS` 后产品代码又发生未复审修改（输入漂移），或该 `PASS` 仅明确覆盖部分剩余/已重开映射验收
+- **THEN** 前者 `finish` MUST 拒绝镜像关闭与勾选 `tasks.md` 并重新路由 `review change <change-id>`；后者 `finish` 仅可闭合 `PASS` 明确覆盖且输入匹配的验收子集，严禁将未覆盖项勾选或将 `board.md` 强制刷新为 `100%`，并保留剩余待验收门禁与未完成状态
+
+#### Scenario: Finish quota exhaustion writes lightweight checkpoint without triggering review
+
+- **WHEN** 执行者在 `finish` 尚未完成时收到保存断点或额度不足指示
+- **THEN** 仅向 `.ai/relay/<change-id>/finish.md` 追加不超过 15 行的 `Checkpoint`（已完成、未完成、踩坑、下一步），不启动审查轮次，另一平台可直接续跑 `finish <change-id>`
+
+#### Scenario: Finish refuses unauthorized blocked acceptance with zero writes
+
+- **WHEN** 目标变更在 `board.md`/`wp-XX.md` 或 `review-change.md` 中对剩余未完成映射验收已存在未授权 `[~] blocked`（或未核验恢复的 `harness` 阻塞），用户尝试通过 `finish <change-id>` 绕过执行
+- **THEN** `finish` 必须严格零写入拒绝执行（包括保持 `.ai/relay/CURRENT` 原始字节或不存在状态及不改动任何产品或 `finish.md` 文件），仅在 `Next Step` 输出 `Command: Wait` 与待决策说明

@@ -23,6 +23,7 @@ archive does not reset cumulative counts or add new review conclusions.
 | streamline-multi-platform-relay | verified / accepted | 9 (related cumulative verdicts: 5) | [Archive record](streamline-multi-platform-relay/index.md#archive-record) |
 | add-v2-change-review-relay | verified / accepted | implementation review: PASS (2026-11-27) | [Review and archive record](add-v2-change-review-relay/index.md) |
 | refine-v2-plan-granularity-and-guide | verified / accepted | Round 1 FIX REQUIRED → Round 2 PASS (proposal history separate) | [Review and archive record](refine-v2-plan-granularity-and-guide/index.md) |
+| add-v2-finish-closeout-command | verified / accepted | proposal R1 FIX REQUIRED → R2 PASS; implementation R1 FIX REQUIRED → R2 PASS; supplemental release audit PASS (not a new round) | [Review and archive record](add-v2-finish-closeout-command/index.md) |
 | streamline-multi-platform-relay | verified / accepted | 9 (related cumulative verdicts: 5) | [Archive record](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9 (related cumulative verdicts: 5) | [Archive record](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9 (related cumulative verdicts: 5) | [Archive record](streamline-multi-platform-relay/index.md#archive-record) |

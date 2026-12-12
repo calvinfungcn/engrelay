@@ -22,6 +22,7 @@
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | add-v2-change-review-relay | verified / accepted | 实施审查：PASS（2026-11-27） | [审查与归档记录](add-v2-change-review-relay/index.md) |
 | refine-v2-plan-granularity-and-guide | verified / accepted | Round 1 FIX REQUIRED → Round 2 PASS（提案阶段历史独立） | [审查与归档记录](refine-v2-plan-granularity-and-guide/index.md) |
+| add-v2-finish-closeout-command | verified / accepted | 提案 R1 FIX REQUIRED → R2 PASS；实施 R1 FIX REQUIRED → R2 PASS；补充发行审计 PASS（非新轮次） | [审查与归档记录](add-v2-finish-closeout-command/index.zh-CN.md) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |
 | streamline-multi-platform-relay | verified / accepted | 9（关联累计 verdict：5） | [归档记录](streamline-multi-platform-relay/index.md#archive-record) |

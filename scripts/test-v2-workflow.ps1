@@ -208,6 +208,60 @@ try {
         }
     }
 
+    # 4d. Direct no-plan finish.md pointer: valid without board.md, stale without anchor, reparse-point rejection
+    $finishProj=New-Project 'direct-finish-pointer'
+    Write-Project $finishProj 'AGENTS.md' 'Original project rules.'
+    $null=Call 'V2-22 direct finish install' $finishProj @('-Action','Install')
+    Write-Project $finishProj 'openspec/changes/direct-finish/tasks.md' '# Tasks direct-finish'
+    Write-Project $finishProj '.ai/relay/direct-finish/finish.md' '# Finish direct-finish'
+    Write-Project $finishProj '.ai/relay/CURRENT' "direct-finish`n"
+    $finOut=Doctor 'V2-22 direct finish pointer valid' $finishProj $doctorRel $true $PackageRoot 'Active relay change=direct-finish (valid: direct finish, no board)'
+    Assert ($finOut.Contains('Finish closeout records found=1')) 'Doctor counts finish.md read-only'
+    Write-Project $finishProj '.ai/relay/ghost-finish/finish.md' '# Orphan finish'
+    Write-Project $finishProj '.ai/relay/CURRENT' "ghost-finish`n"
+    $ghostFinOut=Doctor 'V2-22 missing anchor for finish is stale' $finishProj $doctorRel $true $PackageRoot 'Active relay pointer stale: ghost-finish (board.md missing)'
+    Assert (-not $ghostFinOut.Contains('Active relay change=ghost-finish')) 'Missing openspec anchor for finish is not reported active'
+    Write-Project $finishProj 'openspec/changes/archive/old-fin/tasks.md' '# Archived finish'
+    Write-Project $finishProj '.ai/relay/archive/finish.md' '# Archived finish record'
+    Write-Project $finishProj '.ai/relay/CURRENT' "archive`n"
+    $null=Doctor 'V2-22 archive id with finish.md is never active' $finishProj $doctorRel $true $PackageRoot 'Active relay pointer stale: archive (board.md missing)'
+    $finishOutside=Join-Path $fixture 'finish-outside'
+    $null=New-Item -ItemType Directory -Path $finishOutside -Force
+    [IO.File]::WriteAllText((Join-Path $finishOutside 'finish.md'),'# Outside finish',$utf8)
+    Write-Project $finishProj 'openspec/changes/linked-finish/proposal.md' '# Linked finish'
+    $finishDirLink=Join-Path $finishProj '.ai\relay\linked-finish'
+    New-Item -ItemType Junction -Path $finishDirLink -Target $finishOutside | Out-Null
+    Write-Project $finishProj '.ai/relay/CURRENT' "linked-finish`n"
+    try {
+        $null=Doctor 'V2-23 targeted finish.md junction rejected' $finishProj $doctorRel $false $PackageRoot 'Reparse point in diagnostic input'
+    } finally {
+        if (Test-Path -LiteralPath $finishDirLink) { [IO.Directory]::Delete($finishDirLink, $false) }
+    }
+    $unrelatedFinOutside=Join-Path $fixture 'unrelated-finish-outside'
+    $null=New-Item -ItemType Directory -Path $unrelatedFinOutside -Force
+    [IO.File]::WriteAllText((Join-Path $unrelatedFinOutside 'finish.md'),'# Unrelated outside finish',$utf8)
+    $unrelatedFinLink=Join-Path $finishProj '.ai\relay\unrelated-finish'
+    New-Item -ItemType Junction -Path $unrelatedFinLink -Target $unrelatedFinOutside | Out-Null
+    Write-Project $finishProj '.ai/relay/CURRENT' "direct-finish`n"
+    try {
+        $null=Doctor 'V2-24 unrelated finish.md junction rejected by scan' $finishProj $doctorRel $false $PackageRoot 'Reparse point in diagnostic input'
+    } finally {
+        if (Test-Path -LiteralPath $unrelatedFinLink) { [IO.Directory]::Delete($unrelatedFinLink, $false) }
+    }
+    $finishFileTarget=Join-Path $finishOutside 'finish.md'
+    Write-Project $finishProj 'openspec/changes/file-finish-symlink/proposal.md' '# File finish symlink'
+    $null=New-Item -ItemType Directory -Path (Join-Path $finishProj '.ai/relay/file-finish-symlink') -Force
+    $finishFileLink=Join-Path $finishProj '.ai/relay/file-finish-symlink/finish.md'
+    try { New-Item -ItemType SymbolicLink -Path $finishFileLink -Target $finishFileTarget | Out-Null } catch { $finishFileLink=$null; Write-Output "SKIP V2-23 file symlink case: $($_.Exception.Message)" }
+    if ($finishFileLink) {
+        Write-Project $finishProj '.ai/relay/CURRENT' "file-finish-symlink`n"
+        try {
+            $null=Doctor 'V2-23 finish.md file symlink rejected' $finishProj $doctorRel $false $PackageRoot 'Reparse point in diagnostic input'
+        } finally {
+            if (Test-Path -LiteralPath $finishFileLink) { [IO.File]::Delete($finishFileLink) }
+        }
+    }
+
     # 5. Owned file drift & missing config fail-closed
     $rulesPath=Join-Path $v2 'docs/engrelay/RULES.md'; $rulesBytes=[IO.File]::ReadAllBytes($rulesPath)
     [IO.File]::AppendAllText($rulesPath,"`nDrifted.",$utf8)
