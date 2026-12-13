@@ -26,9 +26,9 @@ EngRelay v2 是面向 OpenSpec 变更与多平台小额度订阅的极简跨平�
 | `fix proposal [<change-id>]` | 提案修订反馈 | 仅修订 `openspec/changes/<id>/*` 并追加反馈（不碰业务代码） |
 | `plan <change-id>` | 拆包编排 | 读 OpenSpec + `docs/solutions/`，生成 2–5 个粗粒 WP（`100%` 占比 + 拓扑图） |
 | `do [<change-id>] <WP-XX>` | WP 实施 / 修复 | 在 WP 内连续开发、存 ≤15 行断点换平台，或按 `review` 记录的 `BLOCKER` 修复 |
-| `finish [<change-id>]` | 整单收口 / 无 `plan` 直出 | 完成剩余任务与跨 WP 联调缺陷，或无 `board.md` 直接实施 → `.ai/relay/<id>/finish.md` |
+| `finish [<change-id>] [scope: <selector>]` | 整单收口 / 无 `plan` 直出 | 完成剩余任务与跨 WP 联调缺陷，或无 `board.md` 直接实施 → `.ai/relay/<id>/finish.md`；聚焦必须带 `scope:` 前缀（禁用裸 `WP-` 简写），聚焦断点卡（及只读兜底卡）原样续携 `scope: <selector>` |
 | `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（最多 2 轮；禁改业务代码） |
-| `review change [<change-id>]` | 整单变更验收 | `finish`/连续直出或归档前整单独立验收 → `.ai/relay/<id>/review-change.md` |
+| `review change [<change-id>]` | 整单变更验收 | `finish`/连续直出或归档前整单独立验收 → `.ai/relay/<id>/review-change.md`；`PASS` 时直接勾选满足验收的 `tasks.md` 并刷新 `board.md`（不碰产品码） |
 | `fix change [<change-id>]` | 整单缺陷修复 | 修复已确认缺陷、跑针对性验证并追加反馈（不自动提交/归档） |
 
 ## 命令链流程图
@@ -74,25 +74,27 @@ flowchart TD
     S5 -.->|"FIX REQUIRED"| F2
     F2 -.->|"修复后重审"| S5
     S5 -.->|"2 轮未过"| BLK
-    S5 -->|"PASS（待闭合 board/tasks）：回 finish/WP 镜像"| FIN
-    S5 -->|"PASS（已全部收口）"| OWNER
+    S5 -->|"PASS（含余下本地工作 / 只读兜底）：finish"| FIN
+    S5 -->|"PASS（全单收口，已直勾 tasks/board）"| OWNER
 ```
 
 ## 日常流程与实战剧本
 
-1. **粗粒度里程碑拆包（`plan <change-id>`）与何时直走 `finish`**：读 OpenSpec 并检索一次 `docs/solutions/`。建议切分为 **2–5 个里程碑级 WP**（通常 ≤ 6 个），仅按独立交付、仓库或风险边界拆分；单仓内强耦合 `M`/`H` 多层代码优先归并为 1 个 `L / 可断点` WP 靠断点跨窗口续跑。若变更本身**边界单一、体量在 `L` 以内且无需多人分包协作**，可直接跳过 `plan` 运行 `finish <change-id>`（无 `board.md` 时仍严格继承 §1 `H` 分类下限，触及鉴权/安全/资金/数据/跨系统契约/迁移/发布门禁必为 `H`）；**跨仓、多独立交付阶段或无法有界审查的 `> L` 范围 MUST 先走 `plan` 拆分**（严禁改标 `L` 规避）。`board.md` 包含合计 `100%` 的整数 `占比`及 WP ≥ 3 或存在依赖时的极简 `mermaid flowchart LR` 依赖状态图（以表格 `Status` 与 `占比` 为唯一权威）。
+1. **粗粒度里程碑拆包（`plan <change-id>`）与何时直走 `finish`**：读 OpenSpec 并检索一次 `docs/solutions/`。建议切分为 **2–5 个里程碑级 WP**（通常 ≤ 6 个），仅按独立交付、仓库或风险边界拆分；单仓内强耦合 `M`/`H` 多层代码优先归并为 1 个 `L / 可断点` WP 靠断点跨窗口续跑。若变更本身**边界单一、体量在 `L` 以内且无需多人分包协作**，可直接跳过 `plan` 运行 `finish <change-id>`（无 `board.md` 时仍严格继承 §1 `H` 分类下限，触及鉴权/安全/资金/数据/跨系统契约/迁移/发布门禁必为 `H`）；跨仓、多阶段、混合 `S` 或 `> L` 的范围建议事先使用 `plan`。执行 `plan` 时必须拆分这些范围，不能改标为 `L`。直接执行 `finish` 时无需先建看板。`board.md` 包含合计 `100%` 的整数 `占比`及 WP ≥ 3 或存在依赖时的极简 `mermaid flowchart LR` 依赖状态图（以表格 `Status` 与 `占比` 为唯一权威）。
 2. **剧本 A — 低风险空门禁（`Risk=S` 且无显式审查）**：无论难度是 `C1` 还是 `C4`，在单平台省额度会话跑 `do`（或无 `plan` 直接跑 `finish`）并通过自测即可直接关闭（`board.md` 标 `[x] done` 并三联动刷新，或勾选 `tasks.md`），无需交接审查。
 3. **剧本 B — 做一半额度告急（断点换平台不触发审查）**：直接在原会话说`额度不够了，保存断点`，Agent 会在 `wp-XX.md` 或 `finish.md` 追加 ≤15 行 `Checkpoint` 并停在执行态。切到另一平台发送 `/engrelay do <change-id> WP-XX` 或 `/engrelay finish <change-id>`（或 `$engrelay ...`）即可接着做（若未安装宿主发现副本，可补充读取 `docs/engrelay/RULES.md`）。
-4. **剧本 C — 末包推荐 `finish`、就地重开与 `review change PASS` 无重审镜像**：仅剩最后 1 个未完成就绪 WP 时，`Next Step` 主推荐 `Command: finish <change-id>`（`do <change-id> <WP-XX>` 作 `Alternate`）。在 `finish` 中就地修复源自已 `[x] done` 上游 WP 的跨包缺陷时，会在暂停断点或转入 `review change` 前**仅重开受影响映射验收**（`board.md` 恢复 `[~] in_progress` 并扣减顶部进度、撤销受影响 `tasks.md` 勾选、失效旧 `PASS` 但保留历史计数），后续 `review change` 同时覆盖上游修复与剩余任务；待独立 `review change` 输出输入匹配 `PASS` 后，再次运行 `finish <change-id>` 对全覆盖项可无重审镜像收口至 `100%`，对仅覆盖部分验收的 `PASS` 则先闭合已覆盖子集（不强刷 `100%`）并继续实施未覆盖的剩余未完成任务，同时按实际改动重评受影响证据/重开与审查门禁（输入漂移拒绝镜像）。
+4. **剧本 C — 末包推荐 `finish`、就地重开与 `review change PASS` 直接收口**：仅剩最后 1 个未完成就绪 WP 时，`Next Step` 主推荐 `Command: finish <change-id>`（`do <change-id> <WP-XX>` 作 `Alternate`）。在 `finish` 中就地修复源自已 `[x] done` 上游 WP 的跨包缺陷时，会在暂停断点或转入 `review change` 前**仅重开受影响映射验收**（`board.md` 恢复 `[~] in_progress` 并扣减顶部进度、撤销受影响 `tasks.md` 勾选、失效旧 `PASS` 但保留历史计数），后续 `review change` 同时覆盖上游修复与剩余任务。独立 `review change` 输出 `PASS` 时**直接勾选已满足的 `tasks.md` 并同步刷新 `board.md`**（不触碰产品代码、不强刷 `100%`、不勾 `⚠️` 或范围外项）：全单满足则直接输出 `Command: none`，若被审范围外仍有本地工作则输出 `Command: finish <change-id>`，仅余外部/授权项输出 `Command: Wait`；仅当审查处于只读沙箱无法回写时，才由 `finish <change-id>` 核对输入匹配后兜底镜像收口（`PASS` 后输入漂移拒绝镜像）。
 5. **剧本 D — 执行车道一步 `(a)` 授权与 `do` 防自指**：审查会话收到 `(a)` 后仍只记录并停机；在执行车道（`do` / `finish` / `fix`）会话内明确授予 `(a)` 时，Agent 保留原累计计数记录后当场完成受限修复，再转独立审查。`do` 若因上游 `WP-YY` 缺陷拒绝跨包编辑，绝不再回指自指 `do <id> <WP-XX>`，而是直接导向 `do <id> <WP-YY>`、`finish <id>` 或 `Wait`。
 6. **剧本 E — 按需沉淀经验到 `docs/solutions/`**：为保住 150 行核心规则预算，v2 不另设内置沉淀命令。遇到可复用坑时，直接用自然语言告诉 Agent：`把本次排查和修复经验沉淀到 docs/solutions/<主题>.md`。后续新建提案跑 `plan` 或直出 `finish` 时会自动检索命中。
+7. **剧本 F — 本机连续推进、聚焦 `scope:` 与 `Checkpoint` / `Wait` 边界**：调用 `do`/`finish` 即授权在同一会话内连续完成本机可实施编码与隔离/针对性测试——严禁在仅做只读调研或调查笔记后写 `Checkpoint` 早退，与本机实施无关的外部/现场环境缺项记为 `⚠️`（其 `tasks.md` 保持未勾）而不得阻断本机代码。`Checkpoint` 仅用于用户显式暂停或真实额度/上下文告急（续跑用 `do`/`finish`，不触发审查）；真实 `NEEDS_CONTEXT`（无法从本地源码、DDL、OpenSpec 或测试推导的业务/契约冲突）或关键前置缺失必须列出 1–3 个具体待拍板选项并输出 `Command: Wait`，严禁回吐自指 `finish`/`do` 形成空转。用 `finish <change-id> scope: <selector>` 只推进某一子范围：禁用裸 `WP-` 简写，所有不带 `scope:` 的裸标识一律只按 `<change-id>` 解析（活动锚点优先；未知标识 Fail-Closed 零写入并 `Command: Wait`），聚焦运行仅闭合范围内验收（绝不强刷 `100%`），且聚焦额度断点卡（以及只读沙箱未回写时的兜底待镜像卡）原样保持 `Command: finish <change-id> scope: <selector>`；常规 `review change PASS` 已可直接闭合该 `<selector>` 范围并单独推荐剩余工作（`finish <change-id>`；仅剩外部/授权项时 `Wait`；整变更全部闭合时 `none`）。
 
 ## 接力手感
 
-- 审查会话只可写 `.ai/relay/<change-id>/`、获准 `.ai/relay/CURRENT` 元数据与满足验收时的 `tasks.md`；绝不修改产品源码、配置或测试（包括 `FIX REQUIRED` 或记录 `(a)` 后）。
+- `review` 与 `review change` 在 `PASS` 时可直接勾选已满足的 `tasks.md`（及 `review change PASS` 同步刷新 `board.md`，不强刷 `100%`）；审查会话绝不修改产品源码、配置、测试或 `proposal`/`design`/`specs`（包括 `FIX REQUIRED`、`[~] blocked` 或记录 `(a)` 后；`review proposal` 仍对 OpenSpec 全程只读）。
 - 每次模式结束输出固定五行 `Next Step` 卡（`Primary`、`Command` 或 `Wait`/`none`、`Axes`、`Gate`、`Alternate`），跨会话命令固定携带 `<change-id>`；未获授权或未核验恢复的阻塞使用 `Command: Wait`。
 - `.ai/relay/CURRENT` 支持简写解析且永不自动激活 EngRelay（`finish` 与变更级命令使用活动 `openspec/changes/<id>/` 或 `board.md`）；指针缺失或失效且存在多个锚点时列候选并停止。
 - `finish`、变更级 `review|fix proposal|change` 与 WP `do`/`review` 对同一未完成验收共用累计计数与阻塞继承，拒绝执行的调用严格零写入（含 `CURRENT`）。
+- `finish` 参数解析为 Fail-Closed：聚焦必须带 `scope:` 前缀，所有裸标识（含 `WP-04`、`WP-99` 或拼写错误）一律只按 `<change-id>` 解析且活动锚点优先，未知标识零写入停机（含 `CURRENT`）并输出 `Command: Wait`。
 
 ## 诊断与归属
 

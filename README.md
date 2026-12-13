@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.3.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.3.0) · [MIT License](LICENSE)
+**Version 2.4.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.4.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default, 2.0)
 
@@ -18,8 +18,8 @@ Fresh installs now default to **v2** (`WorkflowMode=optional`, `SkillTarget=none
 existing `full` and `lite` installations retain their recorded profile when
 `-WorkflowProfile` is omitted on `Upgrade`, `SetMode`, `Status`, or `CheckVersion`.
 
-- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`), whole-change & direct no-`plan` `finish [<change-id>]` (`.ai/relay/<change-id>/finish.md`, preserving §1 `H` risk floor, Reopen-on-Edit for affected done items, and matching/covered `review change PASS` mirroring), change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports, execution-lane one-step `(a)` repair vs review-lane read-only stop, non-self-referential `do` upstream-defect routing, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card (recommending `finish <change-id>` as primary when only 1 WP remains), project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
-- **Finish gates**: a matching partial `review change PASS` closes only the acceptance it covers, then `finish` continues implementing uncovered work; M/H risk or explicit review requirements still route to independent review. H risk keeps its required independent review and post-repair verification. These checks and fictional drills do not establish external host loading.
+- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`), whole-change & direct no-`plan` `finish [<change-id>] [scope: <selector>]` (`.ai/relay/<change-id>/finish.md`, preserving §1 `H` risk floor, Reopen-on-Edit for affected done items, mandatory `scope:` prefix with fail-closed bare-identifier parsing, and continuous local progress that records unrelated external gaps as `⚠️` instead of an early `Checkpoint`), change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports (where `review change PASS` directly ticks satisfied `tasks.md` and refreshes `board.md` without product edits, keeping `finish` mirroring as read-only sandbox fallback), execution-lane one-step `(a)` repair vs review-lane read-only stop, non-self-referential `do` upstream-defect routing, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card (recommending `finish <change-id>` as primary when only 1 WP remains), project-owned `docs/engrelay.config.md`, and optional single-target Skill discovery copy. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
+- **Finish gates**: independent `review change PASS` directly closes the satisfied `tasks.md` and `board.md` acceptance it covers (emitting `Command: none` when all closed, `finish <change-id>` when local work remains, `Wait` when only external/authorization items remain, or `finish` mirror fallback only if a read-only sandbox could not write `tasks.md`/`board.md`); M/H risk or explicit review requirements still route to independent review, and H risk keeps its required independent review and post-repair verification. A `do`/`finish` call authorizes continuous local implementation plus isolated/targeted tests in one session (never a `Checkpoint` after read-only research or scratch notes); `Checkpoint` is only for an explicit user pause or real quota/context exhaustion, while true `NEEDS_CONTEXT` or a missing critical prerequisite lists 1–3 owner-decision options and emits `Command: Wait`. Focused `scope:` runs close only in-scope acceptance, never force `100%`, and keep the selector on quota checkpoint (plus any read-only fallback) cards. These checks and fictional drills do not establish external host loading.
 - **Full & Lite (frozen legacy profiles)**: pass `-WorkflowProfile full` or `-WorkflowProfile lite` explicitly for new installs that want the v1 role chain (`docs/ai-collaboration/`) or v1 Lite sequential queue (`docs/engrelay-lite/`).
 
 ```powershell
@@ -196,8 +196,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.3.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.3.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.4.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.4.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 
@@ -313,15 +313,18 @@ OpenSpec change, and use `/engrelay ...` (Antigravity / Cursor / Claude) or `$en
 | `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review & post-repair verification (read-only on code) |
 | `review change [<change-id>]` | Whole-change review | Independent pre-archive / end-to-end review → `.ai/relay/<id>/review-change.md` |
 | `fix change [<change-id>]` | Change fix | Fix confirmed defects, verify, append feedback (no auto-commit/archive) |
+| `finish [<change-id>] [scope: <selector>]` | Whole-change closeout / no-`plan` direct | Close remaining tasks + cross-WP fixes, or direct execution without `board.md` → `.ai/relay/<id>/finish.md`; `scope:` prefix is mandatory (no bare `WP-` shorthand) |
 
 Common tips:
 - Cross-session `Next Step` cards always pin `<change-id>` (`do <change-id> WP-01`, `review <change-id> WP-01`); shorthand uses valid `.ai/relay/CURRENT`.
 - **Empty-gate fast path**: `Risk=S` without explicit review closes directly in one session regardless of `C1–C5` difficulty.
 - **Quota pause**: say `"Low on quota, save WP-02 checkpoint"` mid-WP to pause cleanly without triggering review, then run `do <change-id> WP-02` on another platform.
-- **Coarse milestones & continuous close**: keep tightly coupled single-repo layers as one `L / 可断点` WP, or run independent `review change <change-id>` after continuous work (mirrored to `board.md` per §7.3).
+- **Coarse milestones and closeout**. Keep tightly coupled layers in one repository in a single `L / 可断点` WP. After continuous implementation, run `review change <change-id>` independently. On PASS, the reviewer closes covered acceptance directly. If the reviewer cannot write the checklist or board, use `finish` to mirror the matching verdict (§7.3).
+- **Focused scope & fail-closed parsing**: `finish <change-id> scope: <selector>` advances one sub-range only (never forcing `100%`); bare identifiers resolve only as `<change-id>` with active anchors first, and unknown ones stop zero-write (`CURRENT` included) with `Command: Wait`.
+- **Checkpoint vs `Wait`**: `Checkpoint` resumes with `do`/`finish` and never triggers review (explicit user pause or real quota/context exhaustion only); true `NEEDS_CONTEXT` or a missing critical prerequisite lists 1–3 owner-decision options and emits `Command: Wait` instead of a self-referential `finish`/`do`.
 - **Lessons (`docs/solutions/`)**: capture pitfalls ad-hoc in plain language (`"Record this fix in docs/solutions/<topic>.md"`); future `plan` runs read it automatically.
 
-`review proposal` and `review change` write only their `.ai/relay/<change-id>/review-*.md` report (plus the pointer when the call resolves a target); they never edit OpenSpec, product, or test files. `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` fixes confirmed defects, runs targeted checks, and never commits, archives, or releases. A fix is refused with zero writes when the report is missing, already `PASS`, or blocked without recorded authorization.
+Both reviews write their reports and may update the active pointer. Only `review change PASS` also closes fully satisfied tasks and updates the board. Reviewers never edit product files, tests, configuration, proposals, designs or specs. `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` fixes confirmed defects, runs targeted checks, and never commits, archives, or releases. A fix is refused with zero writes when the report is missing, already `PASS`, or blocked without recorded authorization.
 
 ### Full profile entries (`-WorkflowProfile full`)
 

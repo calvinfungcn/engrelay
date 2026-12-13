@@ -2,6 +2,20 @@
 
 [English](CHANGELOG.md)
 
+## 2.4.0 — 2026-12-13
+
+- EngRelay v2 `finish` 连续执行与可选聚焦（`harden-v2-finish-continuous-execution`）：
+  - 反早退：调用 `do`/`finish` 即授权在同一会话内完成全部本机可实施任务与隔离/针对性测试；严禁在仅做只读调研或调查笔记、零产品改动后写 `Checkpoint` 并输出自指 `Command`，与本机实施无关的外部/现场环境缺项必须记为 `⚠️`（其 `tasks.md` 保持未勾）而不得阻断本机代码。无 `board.md` 时，`> L`/跨仓改走 `plan` 只是前置建议，绝不构成实施中途停工的理由。
+  - `Checkpoint` 与 `Wait` 边界：`Checkpoint` 仅用于用户显式暂停或真实额度/上下文告急（续跑用 `do`/`finish`，不触发审查）；真实 `NEEDS_CONTEXT`（无法从本地源码、DDL、OpenSpec 或测试推导的业务/契约冲突）或关键前置缺失必须列出 1–3 个具体待拍板选项并输出 `Command: Wait`，严禁回吐自指 `finish`/`do` 空转。
+  - 可选聚焦 `finish [<change-id>] [scope: <selector>]`：`scope:` 前缀强制（禁用裸 `WP-` 简写）。聚焦运行仅闭合范围内验收（绝不强刷 `100%`、绝不勾选范围外/`⚠️` 项），范围内阻塞继承与 Reopen-on-Edit 仍然生效，`CURRENT` 仍为单行 `<change-id>`，且额度断点卡（及只读沙箱兜底待镜像卡）原样保持 `Command: finish <change-id> scope: <selector>`；闭合后才单独输出推荐剩余工作的卡（`finish <change-id>`；仅剩外部/授权项时 `Wait`；整变更全部闭合时 `none`）。
+  - Fail-Closed 参数解析：所有不带 `scope:` 的裸标识（含 `WP-04`、`WP-99` 或拼写错误）一律只按 `<change-id>` 解析且活动锚点优先，未知裸标识零写入停机（含 `CURRENT`）并输出 `Command: Wait`，绝不静默回退 `CURRENT`，也绝不读作 `<selector>`。
+  - 双语文档：`payload/docs/ai-collaboration/v2/README*.md` 与根 `README*.md` 同步 `scope:` 语法、剧本 F（本机连续推进、聚焦 `scope:`、`Checkpoint` 与 `Wait` 边界）、Fail-Closed 解析说明与 `finish` 速查行。
+  - Round 1 独立变更审查（`FIX REQUIRED`）修复：通用（非聚焦）`finish` 收口分支改为仅直接关闭“实际已满足”的验收（空门禁 `S` 且检查通过）——只勾对应 `tasks.md`、按实际闭合权重刷新 `board.md`，仅当全部验收闭合才到 `100%` / `Command: none`；未跑的现场/外部检查绝不计为通过，无待审本机成果且只剩外部/授权项时保持未勾并输出 `Command: Wait`（`Gate` 写明缺项）。见 `RULES.md` §3b.5/§6.1 与 `SKILL.md` `finish` 第 5 步。
+- EngRelay v2 `review change PASS` 直接闭合验收优化：
+  - `PASS` 直勾收口：独立 `review change [<change-id>]` 输出 `PASS` 时现可直接勾选已完全满足的 `tasks.md` 条目并同步刷新 `board.md`（更新 `Progress Ledger`、WP `Status`、Mermaid 节点与实际闭合百分比，严禁强刷 `100%` 或勾选 `⚠️`/范围外项），与 WP 级 `review` 对齐且同样绝不修改产品源码、配置、测试、`proposal`、`design` 或 `specs`（在 `FIX REQUIRED`、`[~] blocked` 或 `(a)` 后仍严禁回写）。`Next Step` 在全单闭合后直接输出 `Command: none`，若被审范围外仍有本地工作则输出 `finish <change-id>`，仅余外部/授权项输出 `Command: Wait`，仅在审查处于只读沙箱无法写入 `tasks.md`/`board.md` 时才保留 `finish <change-id> [scope: <selector>]` 镜像兜底（同步更新 `RULES.md` §3b.5–6/§6.1/§7.2–3、`SKILL.md`、`openspec/specs/engrelay-v2-relay/spec.md`、双语 `v2/README*.md` 与根 `README*.md`）。
+- 核心规则与 Skill 合计 132/150 行，v2 安装仍为 10 个文件。
+- 发布验证范围、独立演练和已知限制见[发布记录](https://github.com/calvinfungcn/engrelay/blob/v2.4.0/docs/reviews/harden-v2-finish-continuous-execution/release.zh-CN.md)。
+
 ## 2.3.0 — 2026-12-12
 
 - 最终干净发行包验证、发行清单与限制记录在[2.3.0 发布准备说明](https://github.com/calvinfungcn/engrelay/blob/v2.3.0/docs/reviews/add-v2-finish-closeout-command/release-preparation.zh-CN.md)。
