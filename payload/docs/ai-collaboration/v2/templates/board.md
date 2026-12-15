@@ -25,7 +25,7 @@ flowchart LR
 
 ### WP-01: <Title>
 - **Shape**: `<ui|backend|concurrency|integration|docs|ops>`
-- **Repo & Diff Scope**: `<repo path(s); base ref/range or WP file boundary>`
+- **Repo & Diff Scope**: `<primary boundary: repo path(s), base ref/range, or file boundary; not an exclusive whitelist blocking same-repo contract test-fixture adaptation>`
 - **Interfaces**: Consumes `<none or upstream contract>`; Produces `<exact API/file/schema>`
 - **References**: `<docs/solutions/... or none>`
 - **Deferred / Handoff**: `<none or explicit downstream WP + dependency for cross-boundary checks>`

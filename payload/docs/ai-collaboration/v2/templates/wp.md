@@ -10,9 +10,10 @@
 - **Checks & Input Match**: `<exact command, result, and confirmation that inputs match current scope>`
 - **Known limits / Concerns**: `<none or concrete item>`
 
-## Checkpoint (optional, <= 15 lines; quota/session pause only)
+## Checkpoint (optional, <= 15 lines; explicit user pause or a recorded host hard-limit signal only)
 
 - **At**: `<YYYY-MM-DD, platform/model>`
+- **Trigger**: `<explicit user pause, or the host hard-limit/termination signal quoted; never a subjective context/quota guess>`
 - **Done**: `<verified sub-steps>`
 - **Remaining**: `<exact remaining work>`
 - **Traps / Next**: `<environment notes + exact starting point for resumed do>`
@@ -37,7 +38,7 @@ Fixes return to the implement/fix session with `do <change-id> <WP-XX>`. This re
 ## Next Step (advisory; always these five lines, even when Alternate is none; not executed here)
 
 - **Primary**: `<one lane: fixer do | independent review | wait for (a)/(b)/(c) | verify harness recovery | close-out>`
-- **Command**: `<do or review <change-id> <WP-XX> | Wait: no executable fix or same-input rerun | none when nothing is ready>`
+- **Command**: `<do or review <change-id> <WP-XX> | Wait: no executable fix or same-input rerun; list 1–3 numbered options immediately before this card | none when nothing is ready>`
 - **Axes**: `Risk <S|M|H>; Difficulty <C1–C5>; Size/Rhythm <XS|S|M|L / 可断点|建议连续>`
-- **Gate**: `<none | independent review | independent review + post-repair verification | recovery still unverified: <check>>`
+- **Gate**: `<none | independent review | independent review + post-repair verification | the single blocker when Command is Wait | recovery still unverified: <check>>`
 - **Alternate**: `<conditional do <change-id> <WP-YY> | none>`

@@ -2,6 +2,16 @@
 
 [Simplified Chinese](CHANGELOG.zh-CN.md)
 
+## 2.4.1 — 2026-12-15
+
+- EngRelay v2 checkpoint, same-repo fixture, and actionable `Wait` (`refine-v2-checkpoint-cross-wp-and-wait-ux`):
+  - `Checkpoint` in `do` and `finish` is only an explicit user pause or a verifiable host hard-limit/termination signal that the checkpoint records. Modern hosts auto-compact, so a subjective context or quota estimate after partial edits is not a stop.
+  - `Repo & Diff Scope` is a primary boundary. When the current WP's OpenSpec contract change stales same-repo test fixtures without changing upstream production logic, `do` updates those fixtures, lists them with full-test evidence, and does not reopen an already `[x] done` upstream WP.
+  - A true upstream production or cross-repo defect still refuses the cross-WP edit and never emits a self-referential `do`. An unclosed in-budget upstream routes to `do <change-id> <WP-YY>`; an already `[x] done` upstream routes to `finish <change-id>`; only an unauthorized or unverified `[~] blocked` upstream uses `Command: Wait`.
+  - Every `Command: Wait` lists 1–3 numbered actionable options immediately before the five-line card, and `Gate` names the single blocker.
+  - Core rules and Skill stay within the 150-line budget (`RULES.md` 67 + `SKILL.md` 65 = 132). `agent-rules.md` stays 10/18. The v2 install projection stays 10 files. During implementation, root `snapshot.json` was unchanged; release metadata is generated separately.
+  - Disposable staging suite results: [v2-workflow-test.md](https://github.com/calvinfungcn/engrelay/blob/v2.4.1/docs/reviews/refine-v2-checkpoint-cross-wp-and-wait-ux/v2-workflow-test.md). Fictional-fixture drills: [behavior-drills.md](https://github.com/calvinfungcn/engrelay/blob/v2.4.1/docs/reviews/refine-v2-checkpoint-cross-wp-and-wait-ux/behavior-drills.md). These checks do not establish external host loading.
+
 ## 2.4.0 — 2026-12-13
 
 - EngRelay v2 `finish` continuous execution & optional focus (`harden-v2-finish-continuous-execution`):

@@ -2,6 +2,16 @@
 
 [English](CHANGELOG.md)
 
+## 2.4.1 — 2026-12-15
+
+- EngRelay v2 断点、同仓夹具与可行动 `Wait`（`refine-v2-checkpoint-cross-wp-and-wait-ux`）：
+  - `do` 与 `finish` 的 `Checkpoint` 仅限用户显式暂停，或断点中记录的可核验宿主硬限制/终止信号。现代宿主会自动压缩上下文，局部修改后凭主观估算自判上下文或额度耗尽不得停机。
+  - `Repo & Diff Scope` 是主要改动边界。当前 WP 按 OpenSpec 变更契约并使同仓测试夹具过期、且不改上游生产逻辑时，`do` 直接更新这些夹具，在 `wp-XX.md` 列出文件与全量测试证据，且不重开已 `[x] done` 的上游 WP。
+  - 真上游生产缺陷或跨仓修改仍拒绝越界编辑，且禁止自指 `do`。未关闭且预算内的上游路由到 `do <change-id> <WP-YY>`；已 `[x] done` 的上游路由到 `finish <change-id>`；只有未授权或未核验的 `[~] blocked` 上游才使用 `Command: Wait`。
+  - 任意 `Command: Wait` 都在五行推荐卡前列出 1–3 个带编号的可操作选项，且 `Gate` 写明唯一卡点。
+  - 核心规则与 Skill 仍在 150 行预算内（`RULES.md` 67 行 + `SKILL.md` 65 行 = 132 行）。`agent-rules.md` 仍为 10/18。v2 安装投影仍为 10 个文件。实施期间根目录 `snapshot.json` 未改；发行元数据另行生成。
+  - 一次性暂存目录套件结果见 [v2-workflow-test.md](https://github.com/calvinfungcn/engrelay/blob/v2.4.1/docs/reviews/refine-v2-checkpoint-cross-wp-and-wait-ux/v2-workflow-test.md)。虚构目录演练见 [behavior-drills.md](https://github.com/calvinfungcn/engrelay/blob/v2.4.1/docs/reviews/refine-v2-checkpoint-cross-wp-and-wait-ux/behavior-drills.md)。这些检查不证明外部宿主加载。
+
 ## 2.4.0 — 2026-12-13
 
 - EngRelay v2 `finish` 连续执行与可选聚焦（`harden-v2-finish-continuous-execution`）：
