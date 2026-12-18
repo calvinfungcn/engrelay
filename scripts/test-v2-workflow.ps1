@@ -363,7 +363,7 @@ try {
     Assert $wholeThrew 'update-snapshot rejects missing whole v2 projection directory'
 
     # 12. Formal-record phrases plus disposable closeout rehearsal (file diffs, progress, cards)
-    $coreText=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md') -Raw)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md') -Raw)
+    $coreText=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md') -Raw -Encoding UTF8)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md') -Raw -Encoding UTF8)
     foreach ($phrase in @(
         'never pre-fill `PASS`','docs/reviews/<change-id>/','do not copy private logs','link escape','primary repo root',
         'consume a review round','parallel checklist','extension, path, or commit','overrides the last-ready-WP default',

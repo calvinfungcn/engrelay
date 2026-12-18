@@ -84,3 +84,7 @@ Inputs were HEAD 0ef4529 plus the staged change and working-tree scripts/test-v2
 ## 本次修复后独立复验
 
 同一独立 reviewer 返回 PASS：原反例现为 Wait / Gate 4.1 / Alternate none、两项编号选项；本地缺记录仍保留 section 4。新断言核对五行卡和现场任务/进度不变。2.5.0 双语元数据、脱敏历史及diff检查通过。允许归档并提交源码生成候选包；完整H发行验证由另一独立verifier执行，不把旧242检查误称当前最终输入的结果。
+
+## 首次干净候选验证及编码修复
+
+独立verifier对c1a1565干净候选运行PS5.1，63项检查后失败于包含§1的短语匹配；旧日志保留，旧候选停止发布。独立reviewer复现：产品无BOM UTF8文档使用默认Get-Content读时匹配失败，显式UTF8时匹配成功；测试脚本本身有BOM。定界修复仅给两处核心文档读取加-Encoding UTF8，不改规则、系统编码或全局设置。独立reviewer在PS5.1.26100.10248直接执行修复后的16项短语检查全部通过，确认BOM保留且diff仅此读取行，结论PASS。新干净候选的双宿主完整验证另记。
