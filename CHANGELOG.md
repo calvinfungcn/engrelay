@@ -2,6 +2,14 @@
 
 [Simplified Chinese](CHANGELOG.zh-CN.md)
 
+## 2.5.0 — 2026-12-18
+
+- EngRelay v2 post-review closeout (`streamline-post-review-closeout`):
+  - After an independent `review change PASS`, the reviewer may write only the explicitly required formal review archive under `docs/reviews/<change-id>/`. The original report remains authoritative; destination checks, matching change/round/input identity, readback, and idempotent resume protect existing history and human-authored content.
+  - Close only acceptance supported by the matching review. Route remaining work using its actual gate: `none` when complete, `Wait` for external evidence/authorization or unsafe archive targets, and `finish` with the existing focus preserved for local work. Proposal review and planning now map independent responsibilities and evidence without rewriting approved tasks or weights.
+  - Verification: the disposable v2 workflow fixture passed 64 calls and 242 outcome checks on PowerShell 7.7.1 in the implementation-stage Round 3 evidence. Review rounds 1 and 2 found and tracked blockers; an owner-authorized bounded repair was independently re-verified in round 3. Strict OpenSpec validation passed. Windows PowerShell 5.1 coverage and real host loading are unverified; fixture drills do not establish universal model adherence.
+  - See the [implementation review](https://github.com/calvinfungcn/engrelay/blob/v2.5.0/docs/reviews/streamline-post-review-closeout/implementation-review.md) and [proposal review](https://github.com/calvinfungcn/engrelay/blob/v2.5.0/docs/reviews/streamline-post-review-closeout/proposal-review.md) for round history, evidence correspondence and limits.
+
 ## 2.4.1 — 2026-12-15
 
 - EngRelay v2 checkpoint, same-repo fixture, and actionable `Wait` (`refine-v2-checkpoint-cross-wp-and-wait-ux`):

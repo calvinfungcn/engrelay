@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md)
 
+## 2.5.0 — 2026-12-18
+
+- EngRelay v2 审查后收口（`streamline-post-review-closeout`）：
+  - 独立 `review change PASS` 后，审查者可仅向 `docs/reviews/<change-id>/` 写入明确要求的正式审查档案。原始报告仍是权威结论；目标预检、变更/轮次/输入身份匹配、回读与幂等续接共同保护既有历史和人工内容。
+  - 仅关闭匹配审查证据实际支持的验收，并按真实门禁路由剩余工作：全部完成用 `none`；仅余外部证据/授权或档案目标不安全时用 `Wait`；本地工作用 `finish` 且保留现有聚焦范围。提案审查与计划现会按责任和证据映射验收，不重写已批准任务或权重。
+  - 验证：实施阶段第 3 轮证据中，一次性 v2 工作流夹具在 PowerShell 7.7.1 通过 64 次调用与 242 项结果检查。第 1、2 轮审查发现并记录阻塞项；负责人授权的一次限定修复在第 3 轮经独立复验。OpenSpec 严格校验通过。Windows PowerShell 5.1 覆盖和真实宿主加载未验证；夹具演练不能证明所有模型普遍遵循。
+  - 轮次历史、证据对应关系与限制见[实施审查](https://github.com/calvinfungcn/engrelay/blob/v2.5.0/docs/reviews/streamline-post-review-closeout/implementation-review.md)和[提案审查](https://github.com/calvinfungcn/engrelay/blob/v2.5.0/docs/reviews/streamline-post-review-closeout/proposal-review.md)。
+
 ## 2.4.1 — 2026-12-15
 
 - EngRelay v2 断点、同仓夹具与可行动 `Wait`（`refine-v2-checkpoint-cross-wp-and-wait-ux`）：

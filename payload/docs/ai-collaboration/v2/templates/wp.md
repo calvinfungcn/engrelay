@@ -42,3 +42,5 @@ Fixes return to the implement/fix session with `do <change-id> <WP-XX>`. This re
 - **Axes**: `Risk <S|M|H>; Difficulty <C1–C5>; Size/Rhythm <XS|S|M|L / 可断点|建议连续>`
 - **Gate**: `<none | independent review | independent review + post-repair verification | the single blocker when Command is Wait | recovery still unverified: <check>>`
 - **Alternate**: `<conditional do <change-id> <WP-YY> | none>`
+
+`PASS` is the review verdict. After a required `docs/reviews/<change-id>/` round is synced, `Command: none` means every acceptance is closed; `Command: Wait` means only external evidence, authorization, or an unsafe required archive target remains (those tasks stay unchecked); `finish <change-id> scope: <selector>` continues one local remainder or an unclosed focus and does not replace an open `M`/`H` review.

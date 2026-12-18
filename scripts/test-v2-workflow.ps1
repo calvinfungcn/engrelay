@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([Parameter(Mandatory=$true)][string]$PackageRoot, [string]$LogPath='')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -361,6 +361,371 @@ try {
     try { & (Join-Path $missingWholeV2 'scripts/update-snapshot.ps1') -PackageRoot $missingWholeV2 -Version '9.0.0' -ForRelease | Out-Null }
     catch { $wholeThrew=$true }
     Assert $wholeThrew 'update-snapshot rejects missing whole v2 projection directory'
+
+    # 12. Formal-record phrases plus disposable closeout rehearsal (file diffs, progress, cards)
+    $coreText=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md') -Raw)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md') -Raw)
+    foreach ($phrase in @(
+        'never pre-fill `PASS`','docs/reviews/<change-id>/','do not copy private logs','link escape','primary repo root',
+        'consume a review round','parallel checklist','extension, path, or commit','overrides the last-ready-WP default',
+        'do not narrow','review proposal` writes only `review-proposal.md`','Other review modes','empty `S` gate',
+        'composite task','Write only `.ai/relay/<change-id>/`','not §1 `H`'
+    )) { Assert ($coreText.Contains($phrase)) ('Core protocol states: '+$phrase) }
+
+    function Test-FormalTarget([string]$Root,[string]$Change,[string]$Relative) {
+        if ([string]::IsNullOrWhiteSpace($Relative)) { return $false }
+        $rel=$Relative.Replace('\','/')
+        if ($rel.Contains('..') -or $rel.StartsWith('/') -or ($rel -match '^[A-Za-z]:')) { return $false }
+        if ($rel -notmatch ('^docs/reviews/'+[regex]::Escape($Change)+'/[^/]+$')) { return $false }
+        $rootFull=[IO.Path]::GetFullPath($Root).TrimEnd('\')
+        $full=[IO.Path]::GetFullPath((Join-Path $Root ($rel.Replace('/','\'))))
+        $prefix=$rootFull+[IO.Path]::DirectorySeparatorChar
+        if (-not $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { return $false }
+        $cursor=$full
+        while ($cursor.Length -ge $rootFull.Length) {
+            if (Test-Path -LiteralPath $cursor) {
+                if (((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+            }
+            $parent=Split-Path -Parent $cursor
+            if ([string]::IsNullOrEmpty($parent) -or $parent -eq $cursor) { break }
+            $cursor=$parent
+        }
+        return $true
+    }
+    function Test-MixedFile([string]$Path) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        return ([IO.File]::ReadAllText($Path) -match '(?m)^purpose: (incident|architecture|requirement)\s*$')
+    }
+    function Test-SameRecord([string]$Text,[string]$Inputs,[string]$Verdict) {
+        if ([string]::IsNullOrEmpty($Text)) { return $false }
+        $in=[regex]::Match($Text,'(?m)^Inputs: ([^\r\n]+)$'); $ver=[regex]::Match($Text,'(?m)^Verdict: ([^\r\n]+)$')
+        if (-not $in.Success -or -not $ver.Success) { return $false }
+        return ($in.Groups[1].Value.Trim() -ceq $Inputs -and $ver.Groups[1].Value.Trim() -ceq $Verdict)
+    }
+    function Test-ExplicitIdentityConflict([string]$Text,[string]$Change,[string]$Round) {
+        if ([string]::IsNullOrEmpty($Text)) { return $false }
+        foreach ($changeHit in [regex]::Matches($Text,'(?m)^Change: ([^\r\n]+)$')) {
+            if ($changeHit.Groups[1].Value.Trim() -cne $Change) { return $true }
+        }
+        foreach ($evidenceHit in [regex]::Matches($Text,'(?m)^Evidence: ([^\r\n]+)$')) {
+            $marker=[regex]::Match($evidenceHit.Groups[1].Value,'#Round-(\d+)')
+            if ($marker.Success -and $marker.Groups[1].Value -cne $Round) { return $true }
+        }
+        return $false
+    }
+    function Get-RoundSection([string]$Text,[string]$Round) {
+        if ([string]::IsNullOrEmpty($Text)) { return '' }
+        $match=[regex]::Match($Text,('(?s)## Round '+[regex]::Escape($Round)+'\r?\n(.*?)(?=\r?\n## Round |\z)'))
+        if (-not $match.Success) { return '' }
+        return $match.Groups[1].Value
+    }
+    function Format-CloseoutCard([string]$Primary,[string]$Command,[string]$Gate,[string]$Alternate,[string[]]$Options) {
+        $body=@(
+            ('Primary: '+$Primary),
+            ('Command: '+$Command),
+            'Axes: Risk S; Difficulty C3; Size/Rhythm S / 可断点',
+            ('Gate: '+$Gate),
+            ('Alternate: '+$Alternate)
+        ) -join "`n"
+        if ($Command -eq 'Wait') {
+            if ($null -eq $Options -or $Options.Count -lt 1 -or $Options.Count -gt 3) { throw 'Wait card needs 1-3 numbered options' }
+            return (($Options -join "`n")+"`n"+$body)
+        }
+        return $body
+    }
+    function Assert-CloseoutCard([string]$Card,[string]$Command,[string]$Gate,[string]$Alternate) {
+        $lines=@($Card -split "`r?`n" | Where-Object { $_ -match '^(Primary|Command|Axes|Gate|Alternate):' })
+        Assert ($lines.Count -eq 5) 'Closeout card has five lines'
+        Assert ($lines[0].StartsWith('Primary: ')) 'Card primary is present'
+        Assert ($lines[1] -ceq ('Command: '+$Command)) ('Card command is '+$Command)
+        Assert ($lines[2].StartsWith('Axes: ')) 'Card axes are present'
+        Assert ($lines[3] -ceq ('Gate: '+$Gate)) ('Card gate is '+$Gate)
+        Assert ($lines[4] -ceq ('Alternate: '+$Alternate)) ('Card alternate is '+$Alternate)
+        $opts=@($Card -split "`r?`n" | Where-Object { $_ -match '^[1-3]\. ' })
+        if ($Command -eq 'Wait') { Assert ($opts.Count -ge 1 -and $opts.Count -le 3) 'Wait card lists 1-3 numbered options' }
+        else { Assert ($opts.Count -eq 0) 'Non-wait card has no owner-option list' }
+    }
+    function Get-CloseoutCard([string]$Focus,[string[]]$LocalIds,[string[]]$ExternalIds,[string]$ReadyWp,[bool]$UnsafeTarget,[string]$Gap,[int]$BlockCount=0,[bool]$Recovered=$false,[string]$ReviewedEvidence='',[string]$CurrentEvidence='',[bool]$EvidenceKnown=$true,[string]$OpenRisk='') {
+        if ($null -eq $LocalIds) { $LocalIds=@() }
+        if ($null -eq $ExternalIds) { $ExternalIds=@() }
+        $alternate='none'
+        if ($LocalIds.Count -ge 1 -and -not [string]::IsNullOrWhiteSpace($ReadyWp)) { $alternate='do demo '+$ReadyWp }
+        if ($BlockCount -ge 2 -and -not $Recovered) {
+            return Format-CloseoutCard 'wait for owner recovery of the blocked acceptance' 'Wait' 'blocked count 2 without recovery' 'none' @(
+                '1. Reply (a) to authorize one bounded extra fix and review cycle for the blocked acceptance',
+                '2. Reply (b) to defer the blocked acceptance and keep it unchecked',
+                '3. Reply (c) to record an owner-limited acceptance that is not a technical pass'
+            )
+        }
+        if ($UnsafeTarget) {
+            return Format-CloseoutCard 'wait for a safe formal-record target' 'Wait' 'unsafe-target' 'none' @(
+                '1. Reply with a safe docs/reviews/demo/index.md and round-1.md under the change root',
+                '2. Reply that demo does not require a formal record'
+            )
+        }
+        $evidenceDiff=(-not [string]::IsNullOrWhiteSpace($ReviewedEvidence) -and -not [string]::IsNullOrWhiteSpace($CurrentEvidence) -and $ReviewedEvidence -cne $CurrentEvidence)
+        if ((-not $EvidenceKnown) -or $evidenceDiff) {
+            $why= if (-not $EvidenceKnown) { 'match evidence is missing' } else { 'affected inputs do not match the reviewed PASS' }
+            return Format-CloseoutCard 'independent change review' 'review change demo' $why 'none' $null
+        }
+        if ($OpenRisk -ceq 'M' -or $OpenRisk -ceq 'H') {
+            return Format-CloseoutCard 'independent change review' 'review change demo' ('open '+$OpenRisk+' gate on the substantive revision') 'none' $null
+        }
+        if ($LocalIds.Count -eq 0 -and $ExternalIds.Count -eq 0) { return Format-CloseoutCard 'close the change' 'none' 'closed' 'none' $null }
+        if ($LocalIds.Count -eq 0) {
+            return Format-CloseoutCard 'wait for external evidence' 'Wait' $ExternalIds[0] 'none' @(
+                ('1. Reply when evidence for '+$ExternalIds[0]+' is recorded'),
+                ('2. Reply (b) to defer '+$ExternalIds[0]+' and keep it unchecked')
+            )
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Focus)) {
+            $gate= if (-not [string]::IsNullOrWhiteSpace($Gap)) { $Gap } else { $Focus }
+            return Format-CloseoutCard 'finish the unclosed focus' ('finish demo scope: '+$Focus) $gate $alternate $null
+        }
+        if ($LocalIds.Count -eq 1) { return Format-CloseoutCard 'finish the remaining local item' ('finish demo scope: '+$LocalIds[0]) $LocalIds[0] $alternate $null }
+        return Format-CloseoutCard 'finish the remaining local work' 'finish demo' 'local-work' $alternate $null
+    }
+    function Test-ArchiveAllowed([string]$Mode,[string]$Verdict) { return ($Mode -eq 'review-change' -and $Verdict -eq 'PASS') }
+    function Sync-FormalRecord([string]$Root,[string]$Change,[string]$Verdict,[string]$Inputs,[string]$Scope,[string]$Open) {
+        if ($Verdict -ne 'PASS') { return 'skipped' }
+        $roundRel="docs/reviews/$Change/round-1.md"; $indexRel="docs/reviews/$Change/index.md"
+        if (-not (Test-FormalTarget $Root $Change $roundRel) -or -not (Test-FormalTarget $Root $Change $indexRel)) { return 'refused' }
+        $roundPath=Join-Path $Root ($roundRel.Replace('/','\')); $indexPath=Join-Path $Root ($indexRel.Replace('/','\'))
+        if ((Test-MixedFile $roundPath) -or (Test-MixedFile $indexPath)) { return 'mixed' }
+        $roundText= if (Test-Path -LiteralPath $roundPath -PathType Leaf) { [IO.File]::ReadAllText($roundPath) } else { '' }
+        if ($roundText -and ((Test-ExplicitIdentityConflict $roundText $Change '1') -or -not (Test-SameRecord $roundText $Inputs $Verdict))) { return 'conflict' }
+        $indexText= if (Test-Path -LiteralPath $indexPath -PathType Leaf) { [IO.File]::ReadAllText($indexPath) } else { '' }
+        $section=Get-RoundSection $indexText '1'
+        if ($section -and ((Test-ExplicitIdentityConflict $section $Change '1') -or -not (Test-SameRecord $section $Inputs $Verdict))) { return 'conflict' }
+        $body="Change: $Change`nScope: $Scope`nInputs: $Inputs`nVerdict: $Verdict`nVerification: fixture`nEvidence: review-change.md#Round-1`nOpen: $Open`n"
+        $wroteRound=$false; $wroteIndex=$false
+        if (-not $roundText) { Write-Project $Root $roundRel $body; $wroteRound=$true }
+        if (-not (Test-SameRecord $section $Inputs $Verdict)) {
+            if ([string]::IsNullOrEmpty($indexText)) { $indexText="Hand-written: do not drop`n" }
+            Write-Project $Root $indexRel ($indexText.TrimEnd()+"`n`n## Round 1`n"+$body)
+            $wroteIndex=$true
+        }
+        $roundBack=[IO.File]::ReadAllText($roundPath); $indexBack=[IO.File]::ReadAllText($indexPath); $sectionBack=Get-RoundSection $indexBack '1'
+        if ((Test-ExplicitIdentityConflict $roundBack $Change '1') -or (Test-ExplicitIdentityConflict $sectionBack $Change '1') -or -not (Test-SameRecord $roundBack $Inputs $Verdict) -or -not (Test-SameRecord $sectionBack $Inputs $Verdict) -or $indexBack -notlike '*Hand-written: do not drop*') { return 'readback-failed' }
+        if ($wroteRound -and $wroteIndex) { return 'synced' }
+        if ($wroteIndex) { return 'resumed' }
+        return 'unchanged'
+    }
+
+    $relay=New-Project 'closeout-rehearsal'
+    Write-Project $relay 'src/app.txt' 'product'
+    Write-Project $relay 'openspec/changes/demo/tasks.md' "- [x] 4.1 on-site`n- [x] 4.2 architecture`n- [ ] 4.3 formal record`n"
+    Write-Project $relay '.ai/relay/demo/board.md' "已完成 80%`n"
+    Write-Project $relay '.ai/relay/demo/review-change.md' "## Round 1`nVerdict: PASS`nInputs: sha256:abc`n"
+    Write-Project $relay 'docs/reviews/demo/index.md' "Hand-written: do not drop`n"
+    $productHash=(Get-FileHash -LiteralPath (Join-Path $relay 'src/app.txt') -Algorithm SHA256).Hash
+    $sync=Sync-FormalRecord $relay 'demo' 'PASS' 'sha256:abc' '4.3' 'none'
+    Assert ($sync -eq 'synced') 'Transcription-only sync writes round then index'
+    $tasks=[IO.File]::ReadAllText((Join-Path $relay 'openspec/changes/demo/tasks.md')) -replace '- \[ \] 4\.3 formal record','- [x] 4.3 formal record'
+    Write-Project $relay 'openspec/changes/demo/tasks.md' $tasks
+    Write-Project $relay '.ai/relay/demo/board.md' "已完成 100%`n"
+    $card=Get-CloseoutCard '' @() @() '' $false ''
+    Assert-CloseoutCard $card 'none' 'closed' 'none'
+    Assert (([IO.File]::ReadAllText((Join-Path $relay 'docs/reviews/demo/index.md'))).Contains('Hand-written: do not drop')) 'Index keeps human text'
+    Assert ((@([regex]::Matches(([IO.File]::ReadAllText((Join-Path $relay '.ai/relay/demo/review-change.md'))),'## Round')).Count) -eq 1) 'Sync does not add a review round'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $relay 'src/app.txt') -Algorithm SHA256).Hash -ceq $productHash) 'Formal sync does not touch product bytes'
+    Assert (([IO.File]::ReadAllText((Join-Path $relay 'openspec/changes/demo/tasks.md'))).Contains('- [x] 4.3 formal record')) 'Record task ticks only after readback'
+
+    $plain=New-Project 'no-formal-record'
+    Write-Project $plain 'openspec/changes/demo/tasks.md' "- [x] 4.1`n"
+    Write-Project $plain '.ai/relay/demo/board.md' "已完成 100%`n"
+    $beforePlain=Tree $plain
+    Assert (-not (Test-Path -LiteralPath (Join-Path $plain 'docs/reviews'))) 'No-record change creates no archive directory'
+    Assert-CloseoutCard (Get-CloseoutCard '' @() @() '' $false '') 'none' 'closed' 'none'
+    Assert ((Tree $plain) -ceq $beforePlain) 'No-record rehearsal writes nothing'
+
+    $onsite=New-Project 'onsite-only'
+    Write-Project $onsite 'openspec/changes/demo/tasks.md' "- [ ] 4.1 on-site`n- [x] 4.2`n- [x] 4.3`n"
+    Write-Project $onsite '.ai/relay/demo/board.md' "已完成 80%`n"
+    $onsiteCard=Get-CloseoutCard '' @() @('4.1') '' $false ''
+    Assert-CloseoutCard $onsiteCard 'Wait' '4.1' 'none'
+    Assert (([IO.File]::ReadAllText((Join-Path $onsite 'openspec/changes/demo/tasks.md'))).Contains('- [ ] 4.1 on-site')) 'On-site task stays unchecked'
+    Assert (([IO.File]::ReadAllText((Join-Path $onsite '.ai/relay/demo/board.md'))).Contains('已完成 80%')) 'On-site remainder keeps actual progress'
+
+    $focusedOnsiteBefore=Tree $onsite
+    Assert-CloseoutCard (Get-CloseoutCard 'section 4' @() @('4.1') '' $false '4.1 onsite') 'Wait' '4.1' 'none'
+    Assert ((Tree $onsite) -ceq $focusedOnsiteBefore) 'Focused external-only remainder keeps unchecked tasks and actual progress unchanged'
+
+    $arch=New-Project 'architecture-fix'
+    Write-Project $arch 'openspec/changes/demo/tasks.md' "- [ ] 4.1 on-site`n- [ ] 4.2 architecture`n"
+    Write-Project $arch '.ai/relay/demo/board.md' "已完成 60%`n"
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @('4.1') '' $false '') 'finish demo scope: 4.2' '4.2' 'none'
+    Write-Project $arch 'docs/architecture.md' 'revised architecture description'
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @('4.1') '' $false '' 0 $false '' '' $true 'H') 'review change demo' 'open H gate on the substantive revision' 'none'
+    Assert (([IO.File]::ReadAllText((Join-Path $arch 'openspec/changes/demo/tasks.md'))).Contains('- [ ] 4.2 architecture')) 'H revision leaves 4.2 unchecked'
+    $empty=New-Project 'architecture-empty-gate'
+    Write-Project $empty 'openspec/changes/demo/tasks.md' "- [ ] 4.1 on-site`n- [x] 4.2 architecture`n"
+    Write-Project $empty '.ai/relay/demo/board.md' "已完成 80%`n"
+    Assert-CloseoutCard (Get-CloseoutCard '' @() @('4.1') '' $false '') 'Wait' '4.1' 'none'
+    Assert (([IO.File]::ReadAllText((Join-Path $empty '.ai/relay/demo/board.md'))) -notlike '*100%*') 'Empty-gate close does not force 100%'
+
+    Assert-CloseoutCard (Get-CloseoutCard '' @('record','tasks','board') @() '' $false '') 'finish demo' 'local-work' 'none'
+    $focusCard=Get-CloseoutCard 'section 4' @('4.2') @() '' $false '4.2 formal record'
+    Assert-CloseoutCard $focusCard 'finish demo scope: section 4' '4.2 formal record' 'none'
+    Assert ($focusCard -notlike '*scope: 4.2*') 'Unclosed focus is not narrowed to 4.2'
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2','4.4') @() 'WP-05' $false '') 'finish demo' 'local-work' 'do demo WP-05'
+
+    $pre=New-Project 'precheck-unsafe'
+    $preBefore=Tree $pre
+    Assert (-not (Test-FormalTarget $pre 'demo' 'docs/reviews/demo/../../outside.md')) 'Precheck rejects a traversal archive target'
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.3') @() '' $true '') 'Wait' 'unsafe-target' 'none'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $pre '.ai/relay/demo/review-change.md'))) 'Precheck does not pre-fill PASS'
+    Assert ((Tree $pre) -ceq $preBefore) 'Unsafe precheck is zero-write'
+
+    $negative=New-Project 'negative-writes'
+    Write-Project $negative 'src/app.txt' 'product'
+    Write-Project $negative 'docs/reviews/demo/index.md' "purpose: incident`nHand-written: do not drop`n"
+    Write-Project $negative 'docs/reviews/demo/round-1.md' "Inputs: sha256:abc`nVerdict: FIX REQUIRED`n"
+    $negHash=(Get-FileHash -LiteralPath (Join-Path $negative 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash
+    $roundHash=(Get-FileHash -LiteralPath (Join-Path $negative 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    foreach ($mode in @('review-proposal','review-wp','fix-change')) {
+        Assert (-not (Test-ArchiveAllowed $mode 'PASS')) ('Archive sync stays off for '+$mode)
+    }
+    Assert (-not (Test-ArchiveAllowed 'review-change' 'FIX REQUIRED')) 'Non-PASS does not allow archive sync'
+    Assert (-not (Test-ArchiveAllowed 'review-change' 'blocked')) 'Blocked verdict does not allow archive sync'
+    Assert (-not (Test-FormalTarget $negative 'demo' 'docs/reviews/other/index.md')) 'Cross-change archive path is refused'
+    Assert ((Sync-FormalRecord $negative 'demo' 'FIX REQUIRED' 'sha256:abc' '4.3' 'blocker') -eq 'skipped') 'Non-PASS sync does not write'
+    Assert ((Sync-FormalRecord $negative 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'mixed') 'Mixed-purpose index is not overwritten'
+    $clash=New-Project 'round-conflict'
+    Write-Project $clash 'docs/reviews/demo/round-1.md' "Inputs: sha256:abc`nVerdict: FIX REQUIRED`n"
+    Write-Project $clash 'docs/reviews/demo/index.md' "Hand-written: do not drop`n"
+    $clashRound=(Get-FileHash -LiteralPath (Join-Path $clash 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    $clashIndex=(Get-FileHash -LiteralPath (Join-Path $clash 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash
+    Assert ((Sync-FormalRecord $clash 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'conflict') 'Same-round conflicting verdict is not overwritten'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $clash 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $clashRound) 'Conflict keeps the original round'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $clash 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $clashIndex) 'Conflict does not append a second index section'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $negative 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $negHash) 'Negative archive attempts keep the index'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $negative 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $roundHash) 'Conflicting round bytes stay put'
+
+    $outside=New-Project 'link-outside'
+    $null=New-Item -ItemType Directory -Path (Join-Path $outside 'vault') -Force
+    Write-Project $outside 'vault/secret.md' 'secret'
+    $linked=New-Project 'link-escape'
+    $null=New-Item -ItemType Directory -Path (Join-Path $linked 'docs') -Force
+    $null=New-Item -ItemType Junction -Path (Join-Path $linked 'docs/reviews') -Target (Join-Path $outside 'vault')
+    $secretHash=(Get-FileHash -LiteralPath (Join-Path $outside 'vault/secret.md') -Algorithm SHA256).Hash
+    Assert (-not (Test-FormalTarget $linked 'demo' 'docs/reviews/demo/index.md')) 'Link escape is not a safe archive target'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $outside 'vault/secret.md') -Algorithm SHA256).Hash -ceq $secretHash) 'Refused link does not change the outside file'
+
+    $gap=New-Project 'index-interrupt'
+    Write-Project $gap '.ai/relay/demo/review-change.md' "## Round 1`nVerdict: PASS`nInputs: sha256:abc`n"
+    Write-Project $gap 'openspec/changes/demo/tasks.md' "- [ ] 4.3 formal record`n"
+    $roundRel='docs/reviews/demo/round-1.md'
+    Assert ((Test-FormalTarget $gap 'demo' $roundRel)) 'Round path is inside the change archive'
+    Write-Project $gap $roundRel "Scope: 4.3`nInputs: sha256:abc`nVerdict: PASS`nVerification: fixture`nEvidence: review-change.md#Round-1`nOpen: none`n"
+    $savedRound=(Get-FileHash -LiteralPath (Join-Path $gap 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    $report=[IO.File]::ReadAllText((Join-Path $gap '.ai/relay/demo/review-change.md'))
+    Write-Project $gap '.ai/relay/demo/review-change.md' ($report.TrimEnd()+"`nMissing: index.md`n")
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.3') @() '' $false '') 'finish demo scope: 4.3' '4.3' 'none'
+    Assert (([IO.File]::ReadAllText((Join-Path $gap 'openspec/changes/demo/tasks.md'))).Contains('- [ ] 4.3')) 'Interrupted record task stays unchecked'
+    $resume=Sync-FormalRecord $gap 'demo' 'PASS' 'sha256:abc' '4.3' 'none'
+    Assert ($resume -eq 'resumed') 'Resume fills only the missing index'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $gap 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $savedRound) 'Resume does not rewrite the round'
+    Assert ((@([regex]::Matches(([IO.File]::ReadAllText((Join-Path $gap '.ai/relay/demo/review-change.md'))),'## Round')).Count) -eq 1) 'Resume does not consume a review round'
+    $indexOnce=[IO.File]::ReadAllText((Join-Path $gap 'docs/reviews/demo/index.md'))
+    Assert ((@([regex]::Matches($indexOnce,'## Round 1')).Count) -eq 1) 'First resume appends one index section'
+    $indexHash=(Get-FileHash -LiteralPath (Join-Path $gap 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash
+    $again=Sync-FormalRecord $gap 'demo' 'PASS' 'sha256:abc' '4.3' 'none'
+    Assert ($again -eq 'unchanged') 'Second resume does not duplicate the index'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $gap 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $indexHash) 'Second resume keeps index bytes'
+
+    $drift=New-Project 'input-drift'
+    Write-Project $drift 'src/app.txt' 'changed-after-pass'
+    Write-Project $drift 'openspec/changes/demo/tasks.md' "- [ ] 4.2 behavior`n- [x] 4.3 record`n"
+    Write-Project $drift '.ai/relay/demo/board.md' "4.2 | blocked | signature SIG-7 | count=2`n已完成 50%`n"
+    Write-Project $drift '.ai/relay/demo/review-change.md' "## Round 1`nVerdict: PASS`nInputs: sha256:reviewed`n"
+    $driftBefore=Tree $drift
+    $driftBoard=[IO.File]::ReadAllText((Join-Path $drift '.ai/relay/demo/board.md'))
+    $driftReport=[IO.File]::ReadAllText((Join-Path $drift '.ai/relay/demo/review-change.md'))
+    $blockMatch=[regex]::Match($driftBoard,'count=(\d+)')
+    $inputMatch=[regex]::Match($driftReport,'(?m)^Inputs: ([^\r\n]+)$')
+    $currentEvidence=(Get-FileHash -LiteralPath (Join-Path $drift 'src/app.txt') -Algorithm SHA256).Hash
+    Assert ($blockMatch.Success -and [int]$blockMatch.Groups[1].Value -eq 2) 'Blocked drift records count 2'
+    Assert ($inputMatch.Success -and $currentEvidence -cne $inputMatch.Groups[1].Value.Trim()) 'Blocked drift compares reviewed and current evidence'
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @() '' $false '' ([int]$blockMatch.Groups[1].Value) $false $inputMatch.Groups[1].Value.Trim() $currentEvidence $true '') 'Wait' 'blocked count 2 without recovery' 'none'
+    $openDrift=New-Project 'unblocked-drift'
+    Write-Project $openDrift 'src/app.txt' 'changed-after-pass'
+    Write-Project $openDrift 'openspec/changes/demo/tasks.md' "- [ ] 4.2 behavior`n- [x] 4.3 record`n"
+    Write-Project $openDrift '.ai/relay/demo/review-change.md' "## Round 1`nVerdict: PASS`nInputs: sha256:reviewed`n"
+    $openBefore=Tree $openDrift
+    $openReviewed=([regex]::Match(([IO.File]::ReadAllText((Join-Path $openDrift '.ai/relay/demo/review-change.md'))),'(?m)^Inputs: ([^\r\n]+)$')).Groups[1].Value.Trim()
+    $openCurrent=(Get-FileHash -LiteralPath (Join-Path $openDrift 'src/app.txt') -Algorithm SHA256).Hash
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @() '' $false '' 0 $false $openReviewed $openCurrent $true '') 'review change demo' 'affected inputs do not match the reviewed PASS' 'none'
+    Assert ((Tree $openDrift) -ceq $openBefore) 'Unblocked drift does not mirror ticks'
+    $missing=New-Project 'missing-match'
+    Write-Project $missing 'openspec/changes/demo/tasks.md' "- [ ] 4.2 behavior`n- [x] 4.3 record`n"
+    $missingBefore=Tree $missing
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @() '' $false '' 0 $false '' '' $false '') 'review change demo' 'match evidence is missing' 'none'
+    Assert ((Tree $missing) -ceq $missingBefore) 'Missing match evidence does not mirror ticks'
+    Assert ((Tree $drift) -ceq $driftBefore) 'Blocked drift rehearsal does not mirror ticks'
+    Assert (([IO.File]::ReadAllText((Join-Path $drift '.ai/relay/demo/board.md'))).Contains('signature SIG-7 | count=2')) 'Reopen keeps the blocked signature and count'
+    Assert (([IO.File]::ReadAllText((Join-Path $drift 'openspec/changes/demo/tasks.md'))).Contains('- [x] 4.3 record')) 'Unaffected item stays closed'
+
+    $partial=New-Project 'partial-pass'
+    Write-Project $partial 'openspec/changes/demo/tasks.md' "- [ ] 4.2 architecture`n- [x] 4.3 record`n"
+    Write-Project $partial '.ai/relay/demo/board.md' "已完成 20%`n"
+    Assert (([IO.File]::ReadAllText((Join-Path $partial '.ai/relay/demo/board.md'))) -ne "已完成 100%`n") 'Partial PASS does not force 100%'
+    Assert (([IO.File]::ReadAllText((Join-Path $partial 'openspec/changes/demo/tasks.md'))).Contains('- [ ] 4.2 architecture')) 'Uncovered partial item stays open'
+    Assert-CloseoutCard (Get-CloseoutCard '' @('4.2') @() '' $false '') 'finish demo scope: 4.2' '4.2' 'none'
+
+    $pure=New-Project 'pure-record-diff'
+    Write-Project $pure 'openspec/changes/demo/tasks.md' "- [x] 4.3 formal record`n"
+    Write-Project $pure '.ai/relay/demo/board.md' "已完成 100%`n"
+    Write-Project $pure '.ai/relay/demo/review-change.md' "## Round 1`nVerdict: PASS`nInputs: sha256:abc`n"
+    Write-Project $pure 'docs/reviews/demo/index.md' "Hand-written: do not drop`n"
+    $pureSync=Sync-FormalRecord $pure 'demo' 'PASS' 'sha256:abc' '4.3' 'none'
+    Assert ($pureSync -eq 'synced') 'Pure record diff is transcribed without a new round'
+    Assert ((@([regex]::Matches(([IO.File]::ReadAllText((Join-Path $pure '.ai/relay/demo/review-change.md'))),'## Round')).Count) -eq 1) 'Pure record diff keeps the original round'
+    Assert-CloseoutCard (Get-CloseoutCard '' @() @() '' $false '') 'none' 'closed' 'none'
+
+    $composite=New-Project 'composite-task'
+    $compositeText="- [ ] 4.2 verify + record + architecture + on-site`nWeight: 40%`n"
+    Write-Project $composite 'openspec/changes/demo/tasks.md' $compositeText
+    Assert (([IO.File]::ReadAllText((Join-Path $composite 'openspec/changes/demo/tasks.md'))) -ceq $compositeText) 'Partial composite evidence does not tick or split weight'
+
+    $mismatch=New-Project 'input-mismatch'
+    $mismatchRound="Scope: 4.3`nInputs: sha256:aaa`nVerdict: PASS`nVerification: fixture`nEvidence: review-change.md#Round-1`nOpen: none`n"
+    Write-Project $mismatch 'docs/reviews/demo/round-1.md' $mismatchRound
+    $mismatchHash=(Get-FileHash -LiteralPath (Join-Path $mismatch 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    Assert ((Sync-FormalRecord $mismatch 'demo' 'PASS' 'sha256:bbb' '4.3' 'none') -eq 'conflict') 'Mismatched inputs do not resume onto a saved PASS'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $mismatch 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $mismatchHash) 'Mismatched inputs keep the saved round bytes'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $mismatch 'docs/reviews/demo/index.md'))) 'Mismatched inputs do not create an index for input B'
+
+    $identity=New-Project 'identity-conflict'
+    $identityRound="Change: other`nScope: 4.3`nInputs: sha256:abc`nVerdict: PASS`nVerification: fixture`nEvidence: review-change.md#Round-2`nOpen: none`n"
+    Write-Project $identity 'docs/reviews/demo/round-1.md' $identityRound
+    $identityHash=(Get-FileHash -LiteralPath (Join-Path $identity 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    Assert ((Sync-FormalRecord $identity 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'conflict') 'Explicit change or round identity conflicts are not resumed'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $identity 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $identityHash) 'Identity conflict keeps the incompatible round bytes'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $identity 'docs/reviews/demo/index.md'))) 'Identity conflict does not create an index'
+
+    $indexIdentity=New-Project 'index-identity-conflict'
+    Write-Project $indexIdentity 'docs/reviews/demo/round-1.md' "Scope: 4.3`nInputs: sha256:abc`nVerdict: PASS`nVerification: fixture`nEvidence: review-change.md#Round-1`nOpen: none`n"
+    Write-Project $indexIdentity 'docs/reviews/demo/index.md' "Hand-written: do not drop`n`n## Round 1`nChange: other`nInputs: sha256:abc`nVerdict: PASS`nEvidence: review-change.md#Round-2`n`n## Round 2`nInputs: sha256:older`nVerdict: PASS`nEvidence: review-change.md#Round-2`n"
+    $indexIdentityRound=(Get-FileHash -LiteralPath (Join-Path $indexIdentity 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    $indexIdentityIndex=(Get-FileHash -LiteralPath (Join-Path $indexIdentity 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash
+    Assert ((Sync-FormalRecord $indexIdentity 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'conflict') 'Index section identity conflicts are not treated as unchanged'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $indexIdentity 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $indexIdentityRound) 'Index identity conflict keeps the compatible round bytes'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $indexIdentity 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $indexIdentityIndex) 'Index identity conflict keeps the index bytes'
+
+    $prior=New-Project 'prior-pass'
+    $priorIndex="Hand-written: do not drop`n`n## Round 2`nInputs: sha256:older`nVerdict: PASS`nEvidence: review-change.md#Round-2`n"
+    Write-Project $prior 'docs/reviews/demo/index.md' $priorIndex
+    $priorSync=Sync-FormalRecord $prior 'demo' 'PASS' 'sha256:abc' '4.3' 'none'
+    Assert ($priorSync -eq 'synced') 'A prior round PASS does not suppress this round'
+    $priorText=[IO.File]::ReadAllText((Join-Path $prior 'docs/reviews/demo/index.md'))
+    Assert ($priorText.Contains('## Round 2') -and $priorText.Contains('Inputs: sha256:older')) 'Prior PASS history stays in the index'
+    Assert ((@([regex]::Matches($priorText,'## Round 1')).Count) -eq 1) 'This round is appended once'
+    Assert (Test-SameRecord (Get-RoundSection $priorText '1') 'sha256:abc' 'PASS') 'Appended section matches this round and these inputs'
+    $priorRoundHash=(Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash
+    $priorIndexHash=(Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash
+    Assert ((Sync-FormalRecord $prior 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'unchanged') 'Matching change, round, and inputs do not write again'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $priorRoundHash) 'Second matching sync keeps the round bytes'
+    Assert ((Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $priorIndexHash) 'Second matching sync keeps the index bytes'
 } finally {
     if ($LogPath) {
         $path=[IO.Path]::GetFullPath($LogPath); $null=New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force
