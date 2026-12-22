@@ -890,6 +890,8 @@ try {
     foreach ($exitCase in @(
         @{name='Wait';msg="1. Option one`nCommand: Wait"},
         @{name='review';msg='Command: review change demo'},
+        @{name='triage target';msg='Command: triage demo target: change'},
+        @{name='triage bare';msg='Command: triage demo'},
         @{name='none';msg='Command: none'},
         @{name='BLOCKED';msg='Exit status: BLOCKED'},
         @{name='NEEDS_CONTEXT';msg='Status: NEEDS_CONTEXT'},
@@ -905,6 +907,24 @@ try {
     Assert-HookAllow $r 'codex' 'Non-EngRelay turn fails open'
     $r=Invoke-StopHook 'SH-28 plan mode ignored' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay plan demo';last_assistant_message='Plan written.'} | ConvertTo-Json -Compress)
     Assert-HookAllow $r 'codex' 'Non-execution plan mode ignored'
+    $r=Invoke-StopHook 'SH-28b triage dollar ignored' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay triage demo target: change';last_assistant_message='## Triage written.'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Non-execution $engrelay triage mode ignored'
+    $r=Invoke-StopHook 'SH-28c triage slash ignored' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='/engrelay triage demo';last_assistant_message='## Triage written.'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Non-execution /engrelay triage mode ignored'
+    $r=Invoke-StopHook 'SH-28d finish triage handoff allowed' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo';last_assistant_message='Command: triage demo target: change'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Explicit finish turn handing off to Command: triage demo target: change is allowed'
+    $r=Invoke-StopHook 'SH-28e finish triage bare allowed' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo';last_assistant_message='Command: triage demo'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Explicit finish turn handing off to Command: triage demo is allowed'
+    $agyTriageTr=Join-Path $hkProj 'agy-triage-transcript.jsonl'
+    $agyTriageLines=@(
+        (@{type='USER_INPUT';content='/engrelay finish demo';timestamp='2026-12-21T10:00:00Z'} | ConvertTo-Json -Compress),
+        (@{type='PLANNER_RESPONSE';content='Command: triage demo target: change'} | ConvertTo-Json -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'agy-triage-transcript.jsonl' $agyTriageLines
+    $r=Invoke-StopHook 'SH-28f agy triage handoff allowed' 'agy' $hkProj (@{continuationActive=$false;terminationReason='NO_TOOL_CALL';lastUserInput='/engrelay finish demo';transcriptPath=$agyTriageTr} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'agy' 'Agy allows Command: triage handoff with {}'
+    $r=Invoke-StopHook 'SH-28g grok triage handoff allowed' 'grok' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: triage demo target: WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'grok' 'Grok allows Command: triage target WP-01 handoff'
     $r=Invoke-StopHook 'SH-29 malformed JSON' 'codex' $hkProj '{not valid json'
     Assert-HookAllow $r 'codex' 'Malformed stdin JSON fails open'
     $r=Invoke-StopHook 'SH-30 malformed JSON agy' 'agy' $hkProj '{not valid json'

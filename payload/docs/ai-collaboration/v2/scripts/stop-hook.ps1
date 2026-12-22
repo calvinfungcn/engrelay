@@ -784,7 +784,7 @@ function Test-ReplyAllowsExit([string]$AssistantText, [object]$UserSpec, [string
     $cleanCmd = $rawCmd.Trim('`', '"', "'").Trim()
     $cleanCmd = [regex]::Replace($cleanCmd, '^[\$/]engrelay\s+', '', 'IgnoreCase').Trim()
     if ([string]::IsNullOrWhiteSpace($cleanCmd)) { return $false }
-    if ($cleanCmd -match '^(?:Wait|none|review|plan|fix)(?:\s|:|$)') {
+    if ($cleanCmd -match '^(?:Wait|none|review|plan|fix|triage)(?:\s|:|$)') {
         return $true
     }
     $mDoFinish = [regex]::Match($cleanCmd, '^(do|finish)(?:\s+(.*))?$', 'IgnoreCase')

@@ -24,12 +24,13 @@ Use `/engrelay ...` in Antigravity / Cursor / Claude or `$engrelay ...` in Codex
 
 | Command | Mode | Typical Use |
 | --- | --- | --- |
-| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review → `.ai/relay/<id>/review-proposal.md` |
+| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review (incl. finite-verifiability check) → `.ai/relay/<id>/review-proposal.md` |
 | `fix proposal [<change-id>]` | Proposal revise | Revise `openspec/changes/<id>/*` only + append feedback |
 | `plan <change-id>` | Orchestrate | Read OpenSpec + `docs/solutions/`, emit 2–5 coarse WPs (`100%` weight + graph) |
+| `triage [<change-id>] [target: proposal\|change\|<WP-XX>]` | Exception takeover | Two-phase Orchestrator triage on `design` / non-convergent blocks (`target:` mandatory; Phase 1 read-only `## Triage` with `Triage-ID` + Options A/B; Phase 2 confirmed OpenSpec/board revision, single-use cross-lane budget, no product edits) |
 | `do [<change-id>] <WP-XX>` | WP implement / fix | Continuous execution, `<= 15`-line checkpoints, or fix recorded `BLOCKER`s |
 | `finish [<change-id>] [scope: <selector>]` | Finish / no-`plan` | Close remaining tasks + cross-WP fixes, or run direct without `board.md` → `.ai/relay/<id>/finish.md`; `scope:` is mandatory (no bare `WP-` shorthand), and focused checkpoint (plus read-only fallback) cards keep `scope: <selector>` verbatim |
-| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review (plus post-repair `H` verification); read-only on code |
+| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review (plus post-repair `H` verification); finite `BLOCKER` criteria & `product\|design\|harness` triage; read-only on code |
 | `review change [<change-id>]` | Whole-change review | Independent `finish`/continuous/pre-archive review → `.ai/relay/<id>/review-change.md`; on `PASS`, syncs a required `docs/reviews/<id>/` record, ticks satisfied `tasks.md`, and refreshes `board.md`, then routes `none`, `Wait`, or scoped `finish` (no product edits) |
 | `fix change [<change-id>]` | Change fix | Fix confirmed findings, run targeted checks, append feedback (no auto-commit/archive) |
 
@@ -37,22 +38,24 @@ Use `/engrelay ...` in Antigravity / Cursor / Claude or `$engrelay ...` in Codex
 
 ```mermaid
 flowchart TD
-    S1["1. review proposal - Independent proposal review"]
+    S1["1. review proposal - Independent proposal review + finite verifiability"]
     F1["fix proposal - Edit OpenSpec only"]
     S2["2. plan - 2-5 milestone WPs + board.md + CURRENT"]
+    TRG["triage - 2-phase Orchestrator takeover (target: proposal|change|WP-XX)"]
     S3["3. do WP-XX - Continuous work + self-checks"]
     FIN["finish - Whole-change closeout or no-plan direct run"]
     S4["4. review WP-XX - M or H independent review up to 2 rounds"]
     S5["5. review change - Whole-change or pre-archive review"]
     F2["fix change - Fix confirmed defects"]
-    BLK["blocked - Owner choice (a), (b), or (c)"]
+    BLK["blocked (product/harness) - Owner (a)/(b)/(c) or env verify"]
     OWNER(["Owner decides archive, commit, and release"])
 
     S1 -->|"PASS (normal slicing)"| S2
     S1 -->|"PASS (low-complexity direct finish)"| FIN
-    S1 -.->|"FIX REQUIRED"| F1
+    S1 -.->|"product FIX REQUIRED"| F1
+    S1 -.->|"design / unverifiable (R1 or R2)"| TRG
     F1 -.->|"Re-review"| S1
-    F1 -.->|"2 rounds failed"| BLK
+    F1 -.->|"2 rounds failed (product/harness)"| BLK
 
     S2 --> S3
     S2 -->|"Only 1 WP or closeout switch"| FIN
@@ -64,8 +67,9 @@ flowchart TD
     S3 -->|"Unauthorized / unverified blocked upstream: Wait"| BLK
     S3 -->|"M or H gate"| S4
     S3 -->|"All WPs done & gates met"| OWNER
-    S4 -.->|"FIX REQUIRED (back to fixer session)"| S3
-    S4 -.->|"2 rounds failed"| BLK
+    S4 -.->|"product FIX REQUIRED (back to fixer session)"| S3
+    S4 -.->|"design / unverifiable (R1 or R2)"| TRG
+    S4 -.->|"2 rounds failed (product/harness)"| BLK
     S4 -->|"PASS: 2+ unfinished WPs"| S3
     S4 -->|"PASS: only 1 ready WP left (primary)"| FIN
     S4 -->|"PASS & all WPs done"| OWNER
@@ -75,11 +79,18 @@ flowchart TD
     FIN -->|"M, H, or explicit gate"| S5
     FIN -.->|"2 rounds failed / inherited block"| BLK
 
-    S5 -.->|"FIX REQUIRED"| F2
+    S5 -.->|"product FIX REQUIRED"| F2
+    S5 -.->|"design / unverifiable (R1 or R2)"| TRG
     F2 -.->|"Re-review"| S5
-    S5 -.->|"2 rounds failed"| BLK
+    S5 -.->|"2 rounds failed (product/harness)"| BLK
     S5 -->|"PASS (remaining local work or read-only fallback): finish"| FIN
     S5 -->|"PASS (all acceptance closed directly)"| OWNER
+
+    TRG -.->|"Phase 1: Triage-ID Options A/B (Wait)"| TRG
+    TRG -->|"Phase 2 confirmed (proposal): re-review"| S1
+    TRG -->|"Phase 2 confirmed (WP): 1 fix + re-review"| S3
+    TRG -->|"Phase 2 confirmed (change/no-board): 1 fix + re-review"| F2
+    TRG -->|"Phase 2 confirmed (finish): 1 fix + re-review"| FIN
 ```
 
 ## Daily Workflow & Practical Playbooks
@@ -91,6 +102,9 @@ flowchart TD
 5. **Playbook D — One-Step `(a)` in Execution Lanes & Non-Self-Referential `do`**: Review sessions receiving `(a)` record it retaining history and stay read-only; execution lanes (`do` / `finish` / `fix`) receiving explicit `(a)` in-session record it and execute the bounded repair immediately. When `do` changes a public contract and only same-repo test fixtures go stale, it updates those fixtures in the current WP, lists them with full-test evidence, and does not reopen an `[x] done` upstream WP. When `do` refuses a true upstream production or cross-repo edit, it routes an unclosed in-budget `WP-YY` to `do <id> <WP-YY>`, an already `[x] done` `WP-YY` to `finish <id>`, or `Wait` only if that WP is unauthorized or unverified `[~] blocked` — never self-referential `do <id> <WP-XX>`.
 6. **Playbook E — Optional Lesson Capture (`docs/solutions/`)**: v2 intentionally omits a separate compound Skill command to preserve the 150-line budget. After solving a reusable pitfall, ask in plain language: `"Record this pitfall and verified fix in docs/solutions/<topic>.md"`. Future `plan` and no-board `finish` runs discover it automatically.
 7. **Playbook F — Continuous local progress, focused `scope:`, and `Checkpoint` vs `Wait`**: Calling `do`/`finish` authorizes continuous local implementation plus isolated/targeted tests in the same session — absent an explicit user pause or verifiable host hard-limit signal (which remains exempt even before the first product edit), never stop with a `Checkpoint` after read-only research or scratch notes or with a zero-edit verbal "not yet implemented" summary and self-referential `Command: do/finish`, and record unrelated external/on-site gaps as `⚠️` (their `tasks.md` stays unchecked) instead of blocking local code. Unrecoverable write-tool, patch-script, read-only/Plan, sandbox, permission, or execution-policy failures (distinct from recovered transient tool errors, which must continue local work) must surface the tool/command and verbatim error summary, list 1–3 numbered unblock options, and emit `Command: Wait`. A `Checkpoint` is only for an explicit user pause or a verifiable host hard-limit signal that the checkpoint records (resume with `do`/`finish`, no review); the agent must not self-declare context or quota exhaustion. A true `NEEDS_CONTEXT` (a business/contract conflict not derivable from local source, DDL, OpenSpec, or tests) or a missing critical prerequisite lists 1–3 numbered actionable options and emits `Command: Wait` — never a self-referential `finish`/`do`. Every `Command: Wait`, in any mode, uses that same numbered-option form immediately before the card, and `Gate` names the single blocker. Use `finish <change-id> scope: <selector>` to work on one sub-range: bare `WP-` shorthand is forbidden, every bare identifier resolves only as `<change-id>` (active anchors first; unknown identifiers fail closed with zero writes and `Command: Wait`), a focused run closes only in-scope acceptance (never forcing `100%`), and the quota checkpoint card (plus any read-only fallback pending-mirror card) keeps `Command: finish <change-id> scope: <selector>` verbatim; normally `review change PASS` closes `<selector>` directly and emits the remainder card (`finish <change-id>`, `Wait` when only external/authorization items remain, `none` when the whole change is closed).
+8. **Playbook G — `failure_class: product|design|harness`, finite `BLOCKER` criteria, and two-phase Orchestrator `triage`**: Every `BLOCKER` must state finite, objectively verifiable pass criteria (no round-by-round free-text whack-a-mole). `review proposal` checks finite verifiability upfront: rules relying on unbounded free-text semantics or blacklist regexes are flagged in Round 1 as `[~] blocked` (`failure_class: design`) and routed uniquely to `Command: triage <change-id> target: proposal`. In any review mode (`review`, `review proposal`, `review change`), `design` blocks (Round-1 unclosed/unverifiable contract or Round-2/same-signature `design` break, even mixed with `product` items) take strict routing priority → unique `Command: triage <change-id> target: <WP-XX|proposal|change>`; in-budget closable `product` routes to `do`/`fix`; unauthorized `product` or unverified `harness` stays `Command: Wait`. Run `triage [<change-id>] [target: proposal|change|<WP-XX>]` (`target:` prefix mandatory; bare single identifiers resolve only as `<change-id>`; dual reports, multi-WP ambiguity, unknown bare ids, or stale/superseded `Triage-ID` confirmations fail closed zero-write with `Command: Wait`):
+   - **Phase 1 (read-only diagnosis)**: appends `## Triage` to the single existing target report (`review-proposal.md`, `review-change.md`, or `wp-XX.md`) with `Target`, incrementing `Triage-ID`, root cause, **Option A (recommended, exact change list)**, and **Option B (alternate)** — zero edits to OpenSpec, `board.md`, or product code — and ends with numbered confirmation options naming target & latest `Triage-ID` plus `Command: Wait`.
+   - **Phase 2 (confirmed contract revision)**: only after unique target + latest unconsumed/unsuperseded `Triage-ID` match (and zero input drift), appends `## Recovery / Owner disposition` (retaining cumulative counts & failure signatures), revises `openspec/changes/<change-id>/*` (updating existing `board.md` at `100%` weight; never creating `board.md` for direct `finish`; never editing product code/tests), and grants **at most 1 controlled fix + 1 independent re-review** combined across all lanes for that same mapped acceptance (`proposal` routes directly to `review proposal <change-id>` consuming the 1 re-review). Once consumed, lane switches or confirmation replays fail closed zero-write; plain `(a)` never substitutes for `design` sign-off or verified `harness` recovery.
 
 ## Optional Host Stop-Hook Guardrails (`-StopHookTarget`)
 
@@ -102,7 +116,7 @@ Install with `-StopHookTarget none|codex|agy|grok|all` (default `none`; `full`/`
 | Agy (Antigravity) | `.agents/hooks.json` | Named key `engrelay-stop`; references `../docs/engrelay/scripts/stop-hook.ps1` (Agy runs hooks from `.agents/`) |
 | Grok CLI | `.grok/hooks/engrelay-stop.json` | Standalone managed file; confirm `--trust` or `/hooks-trust` on first run |
 
-- `stop-hook.ps1` checks only explicit `$engrelay`/`/engrelay` `do` and `finish` turns, distinguishes cross-scope `finish` handoffs from genuine same-scope loops, requires a structured `Checkpoint` trigger prefix (`Trigger: user_pause` or non-empty `Trigger: host_hard_limit: <signal>`; `:` or `|` separator, rejecting free-text prose/negations/estimates), enforces strict 4-tier checkpoint freshness (verified checkpoint `turn_id`/timestamp > inspectable current-turn `Checkpoint` writes > file `mtime` > fail-open), and blocks at most once per turn. Non-EngRelay turns, legitimate exits, and malformed/unverifiable inputs strictly fail open.
+- `stop-hook.ps1` checks only explicit `$engrelay`/`/engrelay` `do` and `finish` turns, distinguishes cross-scope `finish` handoffs from genuine same-scope loops, requires a structured `Checkpoint` trigger prefix (`Trigger: user_pause` or non-empty `Trigger: host_hard_limit: <signal>`; `:` or `|` separator, rejecting free-text prose/negations/estimates), enforces strict 4-tier checkpoint freshness (verified checkpoint `turn_id`/timestamp > inspectable current-turn `Checkpoint` writes > file `mtime` > fail-open), and blocks at most once per turn. Legitimate exits (including `Command: triage ...`), `triage` turns, non-EngRelay turns, and malformed/unverifiable inputs strictly fail open.
 - `Upgrade` and `SetMode` preserve `stopHookTargets` and all user-added hooks; `Uninstall` removes only managed entries; changing targets requires protected `Uninstall`/`Install`.
 - Managed `-StopHookTarget` entries pin Windows `powershell` (editing managed entries or `.grok/hooks/engrelay-stop.json` directly causes ownership drift in `manage.ps1` / `doctor.ps1`). On non-Windows hosts, keep `-StopHookTarget none` and configure an unmanaged `pwsh` hook manually (missing interpreters fail open per host spec).
 - **Explicit boundaries**: EngRelay never auto-edits `.codex/config.toml`, modifies user/system PowerShell `ExecutionPolicy`, or bundles host-specific `apply_patch.ps1` workarounds.

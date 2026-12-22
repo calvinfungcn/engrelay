@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.5.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.5.0) · [MIT License](LICENSE)
+**Version 2.6.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default, 2.0)
 
@@ -198,8 +198,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.5.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.5.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.6.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.6.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 
@@ -312,11 +312,12 @@ OpenSpec change, and use `/engrelay ...` (Antigravity / Cursor / Claude) or `$en
 
 | Command | Mode | Typical Use |
 | --- | --- | --- |
-| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review → `.ai/relay/<id>/review-proposal.md` |
+| `review proposal [<change-id>]` | Proposal review | Independent pre-`plan` review (incl. finite-verifiability check) → `.ai/relay/<id>/review-proposal.md` |
 | `fix proposal [<change-id>]` | Proposal revise | Edit `openspec/changes/<id>/*` only + append feedback |
 | `plan <change-id>` | Orchestrate | Slice 2–5 coarse WPs (`100%` weight + `flowchart LR` graph) |
+| `triage [<change-id>] [target: proposal\|change\|<WP-XX>]` | Exception takeover | Two-phase Orchestrator triage on `design` / non-convergent blocks (`target:` mandatory; Phase 1 read-only `Triage-ID` Options A/B; Phase 2 confirmed OpenSpec/board revision, single-use cross-lane budget, no product edits) |
 | `do [<change-id>] <WP-XX>` | Execute / Fix | Continuous work, `<= 15`-line Checkpoint switch, or fix `BLOCKER`s |
-| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review & post-repair verification (read-only on code) |
+| `review [<change-id>] <WP-XX>` | WP review | Independent `M`/`H` review & post-repair verification (`product\|design\|harness` triage; read-only on code) |
 | `review change [<change-id>]` | Whole-change review | Independent pre-archive / end-to-end review → `.ai/relay/<id>/review-change.md` |
 | `fix change [<change-id>]` | Change fix | Fix confirmed defects, verify, append feedback (no auto-commit/archive) |
 | `finish [<change-id>] [scope: <selector>]` | Whole-change closeout / no-`plan` direct | Close remaining tasks + cross-WP fixes, or direct execution without `board.md` → `.ai/relay/<id>/finish.md`; `scope:` prefix is mandatory (no bare `WP-` shorthand) |
@@ -328,6 +329,7 @@ Common tips:
 - **Coarse milestones and closeout**. Keep tightly coupled layers in one repository in a single `L / 可断点` WP. After continuous implementation, run `review change <change-id>` independently. On PASS, the reviewer closes covered acceptance directly. If the reviewer cannot write the checklist or board, use `finish` to mirror the matching verdict (§7.3).
 - **Focused scope & fail-closed parsing**: `finish <change-id> scope: <selector>` advances one sub-range only (never forcing `100%`); bare identifiers resolve only as `<change-id>` with active anchors first, and unknown ones stop zero-write (`CURRENT` included) with `Command: Wait`.
 - **Checkpoint vs `Wait`**: `Checkpoint` resumes with `do`/`finish` and never triggers review (explicit user pause or a recorded host hard-limit signal only). Same-repo contract fixture updates stay in the current WP. A true upstream production defect on an already `[x] done` WP routes to `finish <change-id>`. Every `Command: Wait` lists 1–3 numbered actionable options immediately before the card, and `Gate` names the single blocker, instead of a self-referential `finish`/`do`.
+- **`failure_class: design` & Orchestrator `triage`**: Every `BLOCKER` states finite, objectively verifiable pass criteria. `review proposal` flags unbounded free-text/blacklist regex rules in Round 1. In WP, proposal, or change reviews, `design` blocks (Round-1 unverifiable/unclosed contract or Round-2/same-signature break) take priority → unique `Command: triage <change-id> target: <WP-XX|proposal|change>`. `triage` Phase 1 is read-only (`## Triage` with `Triage-ID` + Options A/B + `Wait`); Phase 2 revises OpenSpec (and existing `board.md`, never creating one for direct `finish`, never editing product code) only after matching `Triage-ID` sign-off, retaining history and granting one single-use cross-lane fix + re-review budget. Plain `(a)` never substitutes for `design` sign-off or verified `harness` recovery. `stop-hook.ps1` allows `Command: triage` handoffs and ignores `triage` turns.
 - **Lessons (`docs/solutions/`)**: capture pitfalls ad-hoc in plain language (`"Record this fix in docs/solutions/<topic>.md"`); future `plan` runs read it automatically.
 
 Both reviews write their reports and may update the active pointer. Only `review change PASS` also closes fully satisfied tasks, updates the board, and may sync an explicitly required `docs/reviews/<change-id>/` index and round (scope, inputs, verdict, verification summary, evidence references, and open items) before choosing `none`, `Wait`, or a scoped `finish` from what remains. Reviewers never edit product files, tests, configuration, proposals, designs or specs. `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` fixes confirmed defects, runs targeted checks, and never commits, archives, or releases. A fix is refused with zero writes when the report is missing, already `PASS`, or blocked without recorded authorization.

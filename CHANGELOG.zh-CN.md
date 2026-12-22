@@ -4,9 +4,12 @@
 
 ## 未发布
 
+## 2.6.0 — 2026-12-22
+
 - 收紧 v2 零改动早退回环，并要求将无法恢复的本地工具或执行策略阻塞明确报告为可操作的 Wait。
 - 新增面向 Codex CLI、Agy 和 Grok CLI 的可选 PowerShell Stop Hook，校验结构化 `Trigger:`，并纳入受保护的安装、升级、卸载归属与只读 Hook 体检。
-- 此次仅更新源码，尚未发行。合成检查不证明真实宿主加载或普遍模型遵循。
+- 新增 Orchestrator 两阶段 triage 与三类发现（`product`、`design`、`harness`），为符合条件的通过路径限定修复和独立复验，并允许一次获授权的跨车道恢复。
+- 验证：独立 H 级审查通过，已复核输入匹配的 PowerShell 5.1 / PowerShell 7 工作流证据与虚构协议演练。最终干净发行包的命令、结果及限制见[发行验证记录](https://github.com/calvinfungcn/engrelay/blob/v2.6.0/docs/reviews/add-v2-orchestrator-triage-and-design-failure-class/release.md)。真实宿主加载与普遍模型遵循仍未验证。
 
 ## 2.5.0 — 2026-12-18
 

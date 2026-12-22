@@ -8,7 +8,7 @@ EngRelay 取自 Engineering + Relay，意为工程接力。它为已有代码库
 Agent 提供角色提示词、任务和交接模板、按风险引入的独立审查，以及检查交付
 证据的工具。
 
-**版本 2.5.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.5.0) · [MIT 许可证](LICENSE)
+**版本 2.6.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT 许可证](LICENSE)
 
 ## 工作流配置（默认 v2，2.0）
 
@@ -132,7 +132,7 @@ Lite 项目配置和运行态在升级／卸载后仍保留；普通包文件继
 使用可信完整包，放在业务项目以外的独立目录。先备份目标项目规则，读取其
 现有 Agent 指令。新项目示例：
 
-从发行页面下载 `engrelay-2.5.0.zip`，解压后进入 `engrelay-2.5.0` 目录执行命令。
+从发行页面下载 `engrelay-2.6.0.zip`，解压后进入 `engrelay-2.6.0` 目录执行命令。
 保留完整包原样；额外工具文件或字节修改会使它与清单不匹配。仓库源码仅在
 实际文件集合和字节与 `snapshot.json` 完全一致时，也可作为安装源。
 
@@ -230,11 +230,12 @@ GitHub 自动生成的源码 ZIP 中，因此请使用包含它的提交的 Git 
 
 | 命令 | 阶段与角色 | 典型用途 |
 | --- | --- | --- |
-| `review proposal [<change-id>]` | 提案独立评审 | `plan` 前独立审查提案 → `.ai/relay/<id>/review-proposal.md` |
+| `review proposal [<change-id>]` | 提案独立评审 | `plan` 前独立审查提案（含有限可验证性检查）→ `.ai/relay/<id>/review-proposal.md` |
 | `fix proposal [<change-id>]` | 提案修订反馈 | 只修订 `openspec/changes/<id>/*` 并追加反馈 |
 | `plan <change-id>` | 拆包编排 | 拆 2–5 个粗粒 WP（`100%` 占比 + `flowchart LR` 拓扑图） |
+| `triage [<change-id>] [target: proposal\|change\|<WP-XX>]` | 异常分诊接管 | `design` / 不收敛阻塞两阶段 Orchestrator 接管（强制 `target:` 前缀；阶段 1 只读 `Triage-ID` 方案 A/B；阶段 2 获确认后修订 OpenSpec 与已有看板，授单次跨车道修复+复验，不改产品码） |
 | `do [<change-id>] <WP-XX>` | 实施 / 修复 | 连续开发、存 ≤15 行断点换平台，或修复已记录 `BLOCKER` |
-| `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（只读业务代码） |
+| `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（`product\|design\|harness` 分诊；只读业务代码） |
 | `review change [<change-id>]` | 整单变更验收 | 归档前/连续直出后整单验收 → `.ai/relay/<id>/review-change.md` |
 | `fix change [<change-id>]` | 整单缺陷修复 | 修复已确认缺陷、跑针对性验证并追加反馈（不自动提交/归档） |
 | `finish [<change-id>] [scope: <selector>]` | 整单收口 / 无 `plan` 直出 | 完成剩余任务与跨 WP 联调缺陷，或无 `board.md` 直接实施 → `.ai/relay/<id>/finish.md`；聚焦必须带 `scope:` 前缀（禁用裸 `WP-` 简写） |
@@ -247,6 +248,7 @@ GitHub 自动生成的源码 ZIP 中，因此请使用包含它的提交的 Git 
 - **按需沉淀经验**：无需特殊命令，直接让 Agent 把根因与验证方法写入 `docs/solutions/<主题>.md`，后续 `plan` 会自动检索。
 - **聚焦范围与 Fail-Closed 解析**：`finish <change-id> scope: <selector>` 只推进某一子范围（绝不强刷 `100%`）；不带 `scope:` 的裸标识一律只按 `<change-id>` 解析且活动锚点优先，未知标识零写入停机（含 `CURRENT`）并输出 `Command: Wait`。
 - **`Checkpoint` 与 `Wait` 边界**：`Checkpoint` 仅用于用户显式暂停或断点中记录的宿主硬限制信号，续跑用 `do`/`finish` 且不触发审查。同仓契约夹具适配留在当前 WP。已 `[x] done` 上游的真生产缺陷路由到 `finish <change-id>`。任意 `Command: Wait` 都在推荐卡前列出 1–3 个带编号的可操作选项，且 `Gate` 写明唯一卡点，严禁回吐自指 `finish`/`do` 空转。
+- **`failure_class: design` 与 Orchestrator `triage`**：每个 `BLOCKER` 须写明有限、可客观核验的通过条件。`review proposal` 首轮拦截无边界自由文本/黑名单正则规则。WP、提案与变更审查凡遇 `design`（首轮不可验证/无法闭合或二轮/同签名熔断）一律优先路由唯一 `Command: triage <change-id> target: <WP-XX|proposal|change>`。`triage` 阶段 1 只读输出含 `Triage-ID` 的 `## Triage` 方案 A/B 并 `Wait`；阶段 2 仅在匹配最新 `Triage-ID` 确认后修订 OpenSpec（更新已有 `board.md` 而不为直出 `finish` 强建看板，绝不改产品码），保留历史并授单次跨车道修复+复验预算。普通 `(a)` 严禁替代 `design` 确认或 `harness` 环境核验；`stop-hook.ps1` 放行 `Command: triage` 交接并忽略 `triage` 回合。
 
 两种审查均写入各自的报告，并可更新活动指针。仅 `review change PASS` 还会勾选完全满足的任务、刷新看板，并在变更明确要求时同步 `docs/reviews/<change-id>/` 的索引与轮次（范围、输入、结论、验证摘要、证据引用和未决项），再按剩余事项选择 `none`、`Wait` 或限定范围的 `finish`。审查员不得修改产品、测试、配置、提案、设计或规范。`fix proposal` 只修订 `openspec/changes/<change-id>/*`；`fix change` 修复确认的缺陷并运行针对性检查，不自动提交、归档或发版。缺少报告、已 `PASS` 或未获授权的阻塞时，修复会被拒绝且零写入。
 

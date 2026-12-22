@@ -4,7 +4,7 @@
 
 The GitHub repository is the maintained public source. The initial public baseline
 is v1.7.0, commit `9c26c22266625aa04822637baf8f283763362677`, under MIT.
-The current release baseline is v2.5.0. Local maintenance setup does not create an
+The current release baseline is v2.6.0. Local maintenance setup does not create an
 active business batch or authorize publication.
 
 ## Start here

@@ -4,9 +4,12 @@
 
 ## Unreleased
 
+## 2.6.0 — 2026-12-22
+
 - Hardens the v2 relay against zero-edit early-stop loops and requires unrecoverable local tool or execution-policy blocks to be surfaced as actionable waits.
 - Adds an optional PowerShell Stop Hook for Codex CLI, Agy and Grok CLI, with structured `Trigger:` validation, protected install/upgrade/uninstall ownership, and read-only Hook diagnostics.
-- This is a source update only; it has not been released. Synthetic checks do not establish real host loading or universal model adherence.
+- Adds Orchestrator triage with two stages and three finding classes (`product`, `design`, `harness`), bounded repair and independent re-verification for eligible passes, and a single authorized cross-lane recovery.
+- Verification: independent H review passed; matching-input PowerShell 5.1 / PowerShell 7 workflow evidence and fictional protocol drills were rechecked. Final clean-package commands, results and limits are recorded in the [release verification](https://github.com/calvinfungcn/engrelay/blob/v2.6.0/docs/reviews/add-v2-orchestrator-triage-and-design-failure-class/release.md). Real host loading and universal model adherence remain unverified.
 
 ## 2.5.0 — 2026-12-18
 

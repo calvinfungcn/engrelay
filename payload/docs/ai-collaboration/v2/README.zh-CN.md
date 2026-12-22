@@ -24,12 +24,13 @@ EngRelay v2 是面向 OpenSpec 变更与多平台小额度订阅的极简跨平�
 
 | 命令 | 阶段与角色 | 典型用途 |
 | --- | --- | --- |
-| `review proposal [<change-id>]` | 提案独立评审 | `plan` 前独立审查提案 → 追加写入 `.ai/relay/<id>/review-proposal.md` |
+| `review proposal [<change-id>]` | 提案独立评审 | `plan` 前独立审查提案（含有限可验证性检查）→ 追加写入 `.ai/relay/<id>/review-proposal.md` |
 | `fix proposal [<change-id>]` | 提案修订反馈 | 仅修订 `openspec/changes/<id>/*` 并追加反馈（不碰业务代码） |
 | `plan <change-id>` | 拆包编排 | 读 OpenSpec + `docs/solutions/`，生成 2–5 个粗粒 WP（`100%` 占比 + 拓扑图） |
+| `triage [<change-id>] [target: proposal\|change\|<WP-XX>]` | 异常分诊接管 | `design` / 不收敛阻塞两阶段 Orchestrator 接管（强制 `target:` 前缀；阶段 1 只读 `## Triage` 输出 `Triage-ID` 与方案 A/B；阶段 2 获确认后修订 OpenSpec 与已有看板，授单次跨车道修复+复验，不改产品码） |
 | `do [<change-id>] <WP-XX>` | WP 实施 / 修复 | 在 WP 内连续开发、存 ≤15 行断点换平台，或按 `review` 记录的 `BLOCKER` 修复 |
 | `finish [<change-id>] [scope: <selector>]` | 整单收口 / 无 `plan` 直出 | 完成剩余任务与跨 WP 联调缺陷，或无 `board.md` 直接实施 → `.ai/relay/<id>/finish.md`；聚焦必须带 `scope:` 前缀（禁用裸 `WP-` 简写），聚焦断点卡（及只读兜底卡）原样续携 `scope: <selector>` |
-| `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（最多 2 轮；禁改业务代码） |
+| `review [<change-id>] <WP-XX>` | WP 独立审查 | `M`/`H` 独立评审及修复后验证（闭合 `BLOCKER` 条件与 `product\|design\|harness` 分诊；最多 2 轮；禁改业务代码） |
 | `review change [<change-id>]` | 整单变更验收 | `finish`/连续直出或归档前整单独立验收 → `.ai/relay/<id>/review-change.md`；`PASS` 时同步必需的 `docs/reviews/<id>/` 记录、勾选已满足 `tasks.md` 并刷新 `board.md`，再按剩余事项路由 `none`、`Wait` 或限定范围 `finish`（不碰产品码） |
 | `fix change [<change-id>]` | 整单缺陷修复 | 修复已确认缺陷、跑针对性验证并追加反馈（不自动提交/归档） |
 
@@ -37,22 +38,24 @@ EngRelay v2 是面向 OpenSpec 变更与多平台小额度订阅的极简跨平�
 
 ```mermaid
 flowchart TD
-    S1["1. review proposal - 提案独立评审"]
+    S1["1. review proposal - 提案独立评审 + 有限可验证性"]
     F1["fix proposal - 仅改提案不碰代码"]
     S2["2. plan - 拆 2-5 个里程碑 WP + board.md + CURRENT"]
+    TRG["triage - 两阶段 Orchestrator 接管（target: proposal|change|WP-XX）"]
     S3["3. do WP-XX - 连续实施与自检"]
     FIN["finish - 整单收口 / 无 plan 直出"]
     S4["4. review WP-XX - M/H 独立评审（最多 2 轮）"]
     S5["5. review change - 整单 / 归档前验收"]
     F2["fix change - 仅修确认缺陷"]
-    BLK["blocked - 交由 Owner 裁决 (a)/(b)/(c)"]
+    BLK["blocked (product/harness) - Owner (a)/(b)/(c) 或环境核验"]
     OWNER(["Owner 决定归档 / 提交 / 发布"])
 
     S1 -->|"PASS（常规拆包）"| S2
     S1 -->|"PASS（低复杂度无 plan 直出）"| FIN
-    S1 -.->|"FIX REQUIRED"| F1
+    S1 -.->|"product FIX REQUIRED"| F1
+    S1 -.->|"design / 不可验证（首轮或二轮）"| TRG
     F1 -.->|"修订后重审"| S1
-    F1 -.->|"2 轮未过"| BLK
+    F1 -.->|"2 轮未过（product/harness）"| BLK
 
     S2 --> S3
     S2 -->|"仅剩 1 个 WP 或切收口"| FIN
@@ -64,8 +67,9 @@ flowchart TD
     S3 -->|"未授权 / 未核验阻塞上游：Wait"| BLK
     S3 -->|"M / H 门禁"| S4
     S3 -->|"全部 WP 完成且门禁已满足"| OWNER
-    S4 -.->|"FIX REQUIRED（切回修复会话）"| S3
-    S4 -.->|"2 轮未过"| BLK
+    S4 -.->|"product FIX REQUIRED（切回修复会话）"| S3
+    S4 -.->|"design / 不可验证（首轮或二轮）"| TRG
+    S4 -.->|"2 轮未过（product/harness）"| BLK
     S4 -->|"PASS：>=2 个未完成 WP"| S3
     S4 -->|"PASS：仅剩最后 1 个 WP（主荐）"| FIN
     S4 -->|"PASS 且全部 WP 完成"| OWNER
@@ -75,11 +79,18 @@ flowchart TD
     FIN -->|"含 M / H 或显式门禁"| S5
     FIN -.->|"2 轮未过 / 继承阻塞"| BLK
 
-    S5 -.->|"FIX REQUIRED"| F2
+    S5 -.->|"product FIX REQUIRED"| F2
+    S5 -.->|"design / 不可验证（首轮或二轮）"| TRG
     F2 -.->|"修复后重审"| S5
-    S5 -.->|"2 轮未过"| BLK
+    S5 -.->|"2 轮未过（product/harness）"| BLK
     S5 -->|"PASS（含余下本地工作 / 只读兜底）：finish"| FIN
     S5 -->|"PASS（全单收口，已直勾 tasks/board）"| OWNER
+
+    TRG -.->|"阶段 1：Triage-ID 方案 A/B（Wait）"| TRG
+    TRG -->|"阶段 2 确认（proposal）：直接复审"| S1
+    TRG -->|"阶段 2 确认（WP）：1 次修复 + 复验"| S3
+    TRG -->|"阶段 2 确认（change/无看板）：1 次修复 + 复验"| F2
+    TRG -->|"阶段 2 确认（finish）：1 次修复 + 复验"| FIN
 ```
 
 ## 日常流程与实战剧本
@@ -91,6 +102,9 @@ flowchart TD
 5. **剧本 D — 执行车道一步 `(a)` 授权与 `do` 防自指**：审查会话收到 `(a)` 后仍只记录并停机；在执行车道（`do` / `finish` / `fix`）会话内明确授予 `(a)` 时，Agent 保留原累计计数记录后当场完成受限修复，再转独立审查。当 `do` 按 OpenSpec 变更公共契约且只导致同仓测试夹具过期时，在当前 WP 直接更新这些夹具，在 `wp-XX.md` 列出文件与全量测试证据，且不重开已 `[x] done` 的上游 WP。若拒绝真上游生产代码或跨仓修改，未关闭且预算内的 `WP-YY` 导向 `do <id> <WP-YY>`，已 `[x] done` 的 `WP-YY` 导向 `finish <id>`，仅当该 WP 为未授权或未核验 `[~] blocked` 时才 `Wait`——绝不再回指自指 `do <id> <WP-XX>`。
 6. **剧本 E — 按需沉淀经验到 `docs/solutions/`**：为保住 150 行核心规则预算，v2 不另设内置沉淀命令。遇到可复用坑时，直接用自然语言告诉 Agent：`把本次排查和修复经验沉淀到 docs/solutions/<主题>.md`。后续新建提案跑 `plan` 或直出 `finish` 时会自动检索命中。
 7. **剧本 F — 本机连续推进、聚焦 `scope:` 与 `Checkpoint` / `Wait` 边界**：调用 `do`/`finish` 即授权在同一会话内连续完成本机可实施编码与隔离/针对性测试——无用户显式暂停或可核验宿主硬限制信号（首笔改动前亦获豁免）时，严禁在仅做只读调研/调查笔记后写 `Checkpoint` 早退，也严禁零改动纯口头汇报“尚未实施”并输出自指 `Command: do/finish`；与本机实施无关的外部/现场环境缺项记为 `⚠️`（其 `tasks.md` 保持未勾）而不得阻断本机代码。因只读/Plan 模式、沙箱、权限、补丁脚本或执行策略导致的**当前会话不可恢复阻塞**（区别于已恢复的临时工具报错，后者须继续本地实施），必须原样报告失败工具/命令与错误摘要，附 1–3 个编号解阻选项并输出 `Command: Wait`。`Checkpoint` 仅用于用户显式暂停，或断点中记录的可核验宿主硬限制信号（续跑用 `do`/`finish`，不触发审查）；Agent 不得主观自判上下文或额度耗尽。真实 `NEEDS_CONTEXT`（无法从本地源码、DDL、OpenSpec 或测试推导的业务/契约冲突）或关键前置缺失必须列出 1–3 个带编号的可操作选项并输出 `Command: Wait`，严禁回吐自指 `finish`/`do` 形成空转。任意模式只要输出 `Command: Wait`，都在推荐卡前使用同样的编号选项，且 `Gate` 写明唯一卡点。用 `finish <change-id> scope: <selector>` 只推进某一子范围：禁用裸 `WP-` 简写，所有不带 `scope:` 的裸标识一律只按 `<change-id>` 解析（活动锚点优先；未知标识 Fail-Closed 零写入并 `Command: Wait`），聚焦运行仅闭合范围内验收（绝不强刷 `100%`），且聚焦额度断点卡（以及只读沙箱未回写时的兜底待镜像卡）原样保持 `Command: finish <change-id> scope: <selector>`；常规 `review change PASS` 已可直接闭合该 `<selector>` 范围并单独推荐剩余工作（`finish <change-id>`；仅剩外部/授权项时 `Wait`；整变更全部闭合时 `none`）。
+8. **剧本 G — `failure_class: product|design|harness`、闭合 `BLOCKER` 条件与两阶段 Orchestrator `triage`**：每个 `BLOCKER` 须写明有限、可客观核验的通过条件（禁逐轮发明自由文本反例打地鼠）。`review proposal` 前置检查有限可验证性：依赖无边界自由文本语义或启发式黑名单正则的规则首轮即标 `[~] blocked`（`failure_class: design`）并路由唯一 `Command: triage <change-id> target: proposal`。任意审查（`review`、`review proposal`、`review change`）凡遇 `design`（首轮不可验证/无法闭合或二轮/同签名熔断，即使混有可闭合 `product` 项）一律优先路由唯一 `Command: triage <change-id> target: <WP-XX|proposal|change>`；预算内可闭合 `product` 走 `do`/`fix`；未授权 `product` 与未核验 `harness` 维持 `Command: Wait`。执行 `triage [<change-id>] [target: proposal|change|<WP-XX>]`（强制 `target:` 前缀；单裸标识仅作 `<change-id>`；双报告、多阻塞 WP、未知裸标识及过期/替换 `Triage-ID` 确认均严格零写入拒绝并 `Command: Wait`）：
+   - **阶段 1（只读诊断）**：仅向既有唯一归口（`review-proposal.md`、`review-change.md` 或 `wp-XX.md`）追加 `## Triage`，登记 `Target`、递增 `Triage-ID`、根因、**主推荐方案 A**（精确改动清单）与**备选方案 B**——严禁改 OpenSpec、`board.md` 或产品码——并在卡前列明含目标与最新 `Triage-ID` 的编号确认选项及 `Command: Wait`。
+   - **阶段 2（确认修订）**：仅当目标唯一且精确匹配最新未消费/未替换 `Triage-ID`（且底层输入无漂移）时，追加 `## Recovery / Owner disposition`（保留全部累计计数与失败签名），仅修订 `openspec/changes/<change-id>/*`（有 `board.md` 时同步保持 `100%` 权重；无看板直出 `finish` 不强建 `board.md`；绝不改产品码/测试），仅对该同一验收授予跨全部车道合并 **1 次受控修复 + 1 次独立复验**预算（提案级直接路由 `review proposal <change-id>` 消耗该 1 次复验）。消费后跨车道切换或重放确认严格零写入拒绝；普通 `(a)` 严禁替代 `design` 方案确认或 `harness` 环境核验。
 
 ## 可选宿主 Stop Hook 护栏（`-StopHookTarget`）
 
@@ -102,7 +116,7 @@ flowchart TD
 | Agy (Antigravity) | `.agents/hooks.json` | 具名键 `engrelay-stop`；引用 `../docs/engrelay/scripts/stop-hook.ps1`（Agy 从 `.agents/` 启动 Hook） |
 | Grok CLI | `.grok/hooks/engrelay-stop.json` | 独立受管文件；首次运行须确认 `--trust` 或 `/hooks-trust` |
 
-- `stop-hook.ps1` 仅检查显式 `$engrelay`/`/engrelay` 的 `do` 与 `finish` 回合，区分合法跨范围 `finish` 交接与同范围自指回环，要求 `Checkpoint` 使用封闭结构化触发前缀（`Trigger: user_pause` 或非空 `Trigger: host_hard_limit: <signal>`，支持 `:` 或 `|` 分隔，拒绝自由文本/否定句/主观估计），按严格四级优先级核验断点鲜度（断点 `turn_id`/时间戳身份 > 本轮可检查 `Checkpoint` 内容写入 > 文件 `mtime` > fail-open），单回合最多拦截一次。非 EngRelay 回合、合法出口与损坏/不可核验输入均严格 fail-open。
+- `stop-hook.ps1` 仅检查显式 `$engrelay`/`/engrelay` 的 `do` 与 `finish` 回合，区分合法跨范围 `finish` 交接与同范围自指回环，要求 `Checkpoint` 使用封闭结构化触发前缀（`Trigger: user_pause` 或非空 `Trigger: host_hard_limit: <signal>`，支持 `:` 或 `|` 分隔，拒绝自由文本/否定句/主观估计），按严格四级优先级核验断点鲜度（断点 `turn_id`/时间戳身份 > 本轮可检查 `Checkpoint` 内容写入 > 文件 `mtime` > fail-open），单回合最多拦截一次。合法出口（含 `Command: triage ...`）、`triage` 回合、非 EngRelay 回合与损坏/不可核验输入均严格 fail-open。
 - `Upgrade` 与 `SetMode` 保留 `stopHookTargets` 及全部用户自定义 Hook；`Uninstall` 仅剥离受管条目；变更目标须先受保护 `Uninstall` 再重装。
 - 受管 `-StopHookTarget` 条目固定绑定 Windows `powershell`（直接改写受管条目或 `.grok/hooks/engrelay-stop.json` 会触发 `manage.ps1` / `doctor.ps1` 归属漂移）。非 Windows 环境请保持 `-StopHookTarget none`，如需启用请手动配置非受管 `pwsh` Hook（缺解释器时按各宿主规范 fail-open）。
 - **明确边界**：EngRelay 不自动修改 `.codex/config.toml`、用户/系统级 PowerShell `ExecutionPolicy`，也不内置特定宿主版本的 `apply_patch.ps1` 绕过脚本。
