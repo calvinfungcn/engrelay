@@ -2,6 +2,12 @@
 
 [Simplified Chinese](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- Hardens the v2 relay against zero-edit early-stop loops and requires unrecoverable local tool or execution-policy blocks to be surfaced as actionable waits.
+- Adds an optional PowerShell Stop Hook for Codex CLI, Agy and Grok CLI, with structured `Trigger:` validation, protected install/upgrade/uninstall ownership, and read-only Hook diagnostics.
+- This is a source update only; it has not been released. Synthetic checks do not establish real host loading or universal model adherence.
+
 ## 2.5.0 — 2026-12-18
 
 - EngRelay v2 post-review closeout (`streamline-post-review-closeout`):

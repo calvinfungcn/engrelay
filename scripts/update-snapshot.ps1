@@ -112,7 +112,7 @@ if ($liteFiles.Count) {
 }
 $v2Prefix = 'payload/docs/ai-collaboration/v2/'
 $v2Files = @($inventory | Where-Object { $_.path.StartsWith($v2Prefix,[StringComparison]::Ordinal) })
-$requiredV2 = @('RULES.md','README.md','README.zh-CN.md','LICENSE','agent-rules.md','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
+$requiredV2 = @('RULES.md','README.md','README.zh-CN.md','LICENSE','agent-rules.md','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')
 $actualV2 = @($v2Files | ForEach-Object { $_.path.Substring($v2Prefix.Length) })
 if ($actualV2.Count -ne $requiredV2.Count -or @($requiredV2 | Where-Object { $actualV2 -cnotcontains $_ }).Count) { throw 'Incomplete or unknown v2 source projection; retain complete profiles before generating inventory' }
 $snapshot = [ordered]@{

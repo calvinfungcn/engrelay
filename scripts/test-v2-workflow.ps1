@@ -726,6 +726,540 @@ try {
     Assert ((Sync-FormalRecord $prior 'demo' 'PASS' 'sha256:abc' '4.3' 'none') -eq 'unchanged') 'Matching change, round, and inputs do not write again'
     Assert ((Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/round-1.md') -Algorithm SHA256).Hash -ceq $priorRoundHash) 'Second matching sync keeps the round bytes'
     Assert ((Get-FileHash -LiteralPath (Join-Path $prior 'docs/reviews/demo/index.md') -Algorithm SHA256).Hash -ceq $priorIndexHash) 'Second matching sync keeps the index bytes'
+
+    # 13. stop-hook.ps1 synthetic contract suite (Codex / Agy / Grok, 4-tier freshness, scope routing, fail-open)
+    $stopHookScript=Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/scripts/stop-hook.ps1'
+    function Invoke-StopHook([string]$Name,[string]$HostFmt,[string]$Root,[string]$StdinText,[hashtable]$EnvVars=$null) {
+        $psi=New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName=$hostExe
+        $psi.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+$stopHookScript+'" -HostFormat '+$HostFmt+' -ProjectRoot "'+$Root+'"'
+        $psi.UseShellExecute=$false
+        $psi.RedirectStandardInput=$true
+        $psi.RedirectStandardOutput=$true
+        $psi.RedirectStandardError=$true
+        $psi.StandardOutputEncoding=$utf8
+        $psi.StandardErrorEncoding=$utf8
+        $psi.CreateNoWindow=$true
+        if ($null -ne $EnvVars) {
+            foreach ($k in $EnvVars.Keys) { $psi.EnvironmentVariables[$k]=[string]$EnvVars[$k] }
+        }
+        $proc=New-Object Diagnostics.Process
+        $proc.StartInfo=$psi
+        $null=$proc.Start()
+        $bytes=$utf8.GetBytes($StdinText)
+        $proc.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+        $proc.StandardInput.BaseStream.Flush()
+        $proc.StandardInput.Close()
+        $stdout=$proc.StandardOutput.ReadToEnd().Trim()
+        $stderr=$proc.StandardError.ReadToEnd().Trim()
+        $proc.WaitForExit()
+        $res=[pscustomobject]@{name=$Name;exitCode=[int]$proc.ExitCode;stdout=$stdout;stderr=$stderr}
+        $calls.Add($res)
+        if ($res.exitCode -ne 0) { throw "FAIL $Name : exit $($res.exitCode) stderr=$stderr stdout=$stdout" }
+        return $res
+    }
+    function Assert-HookBlock([object]$Res,[string]$HostFmt,[string]$Msg) {
+        Assert (-not [string]::IsNullOrWhiteSpace($Res.stdout)) "$Msg (expected JSON output)"
+        $obj=$Res.stdout | ConvertFrom-Json
+        $keys=@($obj.PSObject.Properties | ForEach-Object { [string]$_.Name } | Sort-Object)
+        if ($HostFmt -ceq 'agy') {
+            Assert ($obj.decision -ceq 'continue' -and -not [string]::IsNullOrWhiteSpace([string]$obj.reason) -and (($keys -join ',') -ceq 'decision,reason')) "$Msg (Agy strict camelCase continue)"
+        } else {
+            Assert ($obj.decision -ceq 'block' -and -not [string]::IsNullOrWhiteSpace([string]$obj.reason)) "$Msg ($HostFmt block)"
+        }
+    }
+    function Assert-HookAllow([object]$Res,[string]$HostFmt,[string]$Msg) {
+        if ($HostFmt -ceq 'agy') {
+            Assert ($Res.stdout -ceq '{}') "$Msg (Agy allow is {})"
+        } else {
+            Assert ([string]::IsNullOrWhiteSpace($Res.stdout)) "$Msg ($HostFmt allow is silent)"
+        }
+    }
+
+    $hkProj=New-Project 'stop-hook-fixtures'
+    Write-Project $hkProj '.ai/relay/CURRENT' "demo`n"
+
+    # 13a. Codex explicit do missing Command / self-loop / stop_hook_active / CURRENT shorthand
+    $r=Invoke-StopHook 'SH-01 codex missing card' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01 please implement';last_assistant_message='Investigated files, not implemented yet.'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Codex blocks explicit do without Command'
+    $r=Invoke-StopHook 'SH-02 codex self-loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message="Status: DONE`nCommand: do demo WP-01"} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Codex blocks self-referential do loop'
+    $r=Invoke-StopHook 'SH-03 codex active guard' 'codex' $hkProj (@{stop_hook_active=$true;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Codex allows second pass when stop_hook_active=true'
+    $r=Invoke-StopHook 'SH-04 codex shorthand CURRENT' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='/engrelay do WP-01 with notes';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Codex resolves /engrelay do WP-01 via CURRENT and blocks loop'
+
+    # 13b. Agy NO_TOOL_CALL filter, strict protojson, continuationActive, transcriptPath extraction
+    $agyTr=Join-Path $hkProj 'agy-transcript.jsonl'
+    $agyLines=@(
+        (@{type='USER_INPUT';content='/engrelay do demo WP-01';timestamp='2026-12-21T10:00:00Z'} | ConvertTo-Json -Compress),
+        (@{type='PLANNER_RESPONSE';content="No edits made yet.`nCommand: do demo WP-01"} | ConvertTo-Json -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'agy-transcript.jsonl' $agyLines
+    $r=Invoke-StopHook 'SH-05 agy NO_TOOL_CALL continue' 'agy' $hkProj (@{continuationActive=$false;terminationReason='NO_TOOL_CALL';lastUserInput='/engrelay do demo WP-01';transcriptPath=$agyTr} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'agy' 'Agy emits strict continue JSON on NO_TOOL_CALL'
+    $r=Invoke-StopHook 'SH-06 agy continuationActive' 'agy' $hkProj (@{continuationActive=$true;terminationReason='NO_TOOL_CALL';lastUserInput='/engrelay do demo WP-01';transcriptPath=$agyTr} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'agy' 'Agy allows when continuationActive=true'
+    foreach ($term in @('USER_CANCELED','ERROR','MAX_INVOCATIONS')) {
+        $r=Invoke-StopHook ('SH-07 agy filter '+$term) 'agy' $hkProj (@{continuationActive=$false;terminationReason=$term;lastUserInput='/engrelay do demo WP-01';transcriptPath=$agyTr} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'agy' ('Agy allows terminationReason='+$term)
+    }
+
+    # 13c. Grok snake_case / camelCase active guards & GROK_* env fallback
+    $r=Invoke-StopHook 'SH-08 grok block' 'grok' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo';last_assistant_message='Not done yet.'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'grok' 'Grok blocks explicit finish without Command'
+    $r=Invoke-StopHook 'SH-09 grok snake guard' 'grok' $hkProj (@{stop_hook_active=$true;user_prompt='$engrelay finish demo';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'grok' 'Grok allows stop_hook_active=true'
+    $r=Invoke-StopHook 'SH-10 grok camel guard' 'grok' $hkProj (@{stopHookActive=$true;user_prompt='$engrelay finish demo';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'grok' 'Grok allows stopHookActive=true'
+    $r=Invoke-StopHook 'SH-11 grok env fallback' 'grok' $hkProj '{}' @{GROK_USER_PROMPT='$engrelay finish demo';GROK_LAST_ASSISTANT_MESSAGE='Command: finish demo';GROK_STOP_HOOK_ACTIVE='false'}
+    Assert-HookBlock $r 'grok' 'Grok reads GROK_* env context'
+    $r=Invoke-StopHook 'SH-12 grok env active guard' 'grok' $hkProj '{}' @{GROK_USER_PROMPT='$engrelay finish demo';GROK_LAST_ASSISTANT_MESSAGE='Command: finish demo';GROK_STOP_HOOK_ACTIVE='true'}
+    Assert-HookAllow $r 'grok' 'Grok allows GROK_STOP_HOOK_ACTIVE=true'
+
+    # 13d. Strict 4-tier Checkpoint freshness (pure stale, mixed Tier 1a, mixed Tier 1b, mixed Tier 2, fresh T2 pause/hard stop, Tier 4 fail-open)
+    $wpFile=Join-Path $hkProj '.ai/relay/demo/wp-01.md'
+    # Pure stale T1 checkpoint (mtime earlier than T2 start)
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01`n`n## Checkpoint`n- **At**: 2026-12-21T08:00:00Z, codex`n- **Trigger**: user_pause: explicit pause`n- **Done**: part 1`n"
+    [IO.File]::SetLastWriteTimeUtc($wpFile,[datetime]::SpecifyKind('2026-12-21T08:05:00',[DateTimeKind]::Utc))
+    $r=Invoke-StopHook 'SH-13 pure stale checkpoint' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Pure stale checkpoint blocks new self-referential loop'
+
+    # Mixed evidence Tier 1a: T2 edits heading (updates mtime & emits T2 write event), latest Checkpoint carries turn_id turn-1
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01 (title tweaked in T2)`n`n## Checkpoint`n- **turn_id**: turn-1`n- **Trigger**: user_pause: explicit pause`n- **Done**: part 1`n"
+    [IO.File]::SetLastWriteTimeUtc($wpFile,[datetime]::SpecifyKind('2026-12-21T10:05:00',[DateTimeKind]::Utc))
+    $mixTr1a=Join-Path $hkProj 'mix-1a.jsonl'
+    $mixTr1aText=@(
+        (@{role='user';content='$engrelay do demo WP-01';turn_id='turn-2';timestamp='2026-12-21T10:00:00Z'} | ConvertTo-Json -Compress),
+        (@{type='function_call';name='edit_file';arguments=(@{Path='.ai/relay/demo/wp-01.md';Target='# WP-01';Replacement='# WP-01 (title tweaked in T2)'} | ConvertTo-Json -Compress)} | ConvertTo-Json -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'mix-1a.jsonl' $mixTr1aText
+    $r=Invoke-StopHook 'SH-14 mixed Tier 1a' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';transcript_path=$mixTr1a;last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Mixed Tier 1a (T1 turn_id overrides T2 heading edit & mtime) blocks'
+
+    # Mixed evidence Tier 1b: no turn_id, T_ckpt < T2 start, T2 heading edit updates mtime & emits T2 write event
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01 (heading edited T2)`n`n## Checkpoint`n- **At**: 2026-12-21T09:00:00Z, codex`n- **Trigger**: user_pause: explicit pause`n- **Done**: part 1`n"
+    [IO.File]::SetLastWriteTimeUtc($wpFile,[datetime]::SpecifyKind('2026-12-21T10:05:00',[DateTimeKind]::Utc))
+    $r=Invoke-StopHook 'SH-15 mixed Tier 1b' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';transcript_path=$mixTr1a;last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Mixed Tier 1b (T1 checkpoint timestamp overrides T2 heading edit & mtime) blocks'
+
+    # Mixed evidence Tier 2: no turn_id, date-only At:, inspectable T2 heading-only edit + read_file updates mtime
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01 (heading edited T2)`n`n## Checkpoint`n- **At**: 2026-12-21, codex`n- **Trigger**: user_pause: explicit pause`n- **Done**: part 1`n"
+    [IO.File]::SetLastWriteTimeUtc($wpFile,[datetime]::SpecifyKind('2026-12-21T10:05:00',[DateTimeKind]::Utc))
+    $mixTr2=Join-Path $hkProj 'mix-2.jsonl'
+    $mixTr2Text=@(
+        (@{role='user';content='$engrelay do demo WP-01';turn_id='turn-2';timestamp='2026-12-21T10:00:00Z'} | ConvertTo-Json -Compress),
+        (@{type='function_call';name='read_file';arguments=(@{Path='.ai/relay/demo/wp-01.md'} | ConvertTo-Json -Compress)} | ConvertTo-Json -Compress),
+        (@{type='function_call';name='edit_file';arguments=(@{Path='.ai/relay/demo/wp-01.md';Target='# WP-01';Replacement='# WP-01 (heading edited T2)'} | ConvertTo-Json -Compress)} | ConvertTo-Json -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'mix-2.jsonl' $mixTr2Text
+    $r=Invoke-StopHook 'SH-16 mixed Tier 2' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';transcript_path=$mixTr2;last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Mixed Tier 2 (inspectable heading-only edit + read_file overrides mtime) blocks'
+
+    # Genuine fresh T2 pause before first product edit (turn_id matches turn-2)
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01`n`n## Checkpoint`n- **turn_id**: turn-2`n- **At**: 2026-12-21T10:02:00Z, codex`n- **Trigger**: user_pause: explicit pause before first edit`n- **Done**: none yet`n"
+    $r=Invoke-StopHook 'SH-17 fresh T2 pause' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Fresh T2 user pause before first edit is allowed'
+
+    # Genuine fresh T2 host hard limit (timestamp >= T2 start)
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01`n`n## Checkpoint`n- **At**: 2026-12-21T10:03:00Z, codex`n- **Trigger**: host_hard_limit: HTTP 429 quota exceeded`n- **Done**: none yet`n"
+    $r=Invoke-StopHook 'SH-18 fresh T2 hard limit' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';turn_started_at='2026-12-21T10:00:00Z';user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Fresh T2 host hard-limit checkpoint before first edit is allowed'
+
+    # Tier 4 unverifiable freshness (date-only At:, no turn_id, no write events, no turn_started_at) -> fail open
+    Write-Project $hkProj '.ai/relay/demo/wp-01.md' "# WP-01`n`n## Checkpoint`n- **At**: 2026-12-21, codex`n- **Trigger**: user_pause: explicit pause`n- **Done**: part 1`n"
+    $r=Invoke-StopHook 'SH-19 Tier 4 fail open' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Unverifiable checkpoint freshness strictly fails open'
+
+    # Remove wp-01.md so remaining tests have no checkpoint
+    Remove-Item -LiteralPath $wpFile
+
+    # 13e. Finish scope routing
+    $r=Invoke-StopHook 'SH-20 scoped to unscoped' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo scope: section 3';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'finish scope: section 3 -> finish demo is allowed'
+    $r=Invoke-StopHook 'SH-21 scoped to different scope' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo scope: section 3';last_assistant_message='Command: finish demo scope: section 4'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'finish scope: section 3 -> scope: section 4 is allowed'
+    $r=Invoke-StopHook 'SH-22 same scope loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo scope: section 3';last_assistant_message='Command: finish demo scope: section 3'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'finish same scope loop blocks'
+    $r=Invoke-StopHook 'SH-23 same scope whitespace loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo scope: section 3';last_assistant_message='Command: finish demo scope:   section   3'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'finish same scope normalized whitespace loop blocks'
+    $r=Invoke-StopHook 'SH-24 unscoped finish loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'unscoped finish self-loop blocks'
+
+    # 13f. Legitimate exits, recovered transient error prose, non-EngRelay turns, malformed input
+    foreach ($exitCase in @(
+        @{name='Wait';msg="1. Option one`nCommand: Wait"},
+        @{name='review';msg='Command: review change demo'},
+        @{name='none';msg='Command: none'},
+        @{name='BLOCKED';msg='Exit status: BLOCKED'},
+        @{name='NEEDS_CONTEXT';msg='Status: NEEDS_CONTEXT'},
+        @{name='other WP';msg='Command: do demo WP-02'},
+        @{name='do to finish';msg='Command: finish demo'}
+    )) {
+        $r=Invoke-StopHook ('SH-25 exit '+$exitCase.name) 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$exitCase.msg} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'codex' ('Legitimate exit allowed: '+$exitCase.name)
+    }
+    $r=Invoke-StopHook 'SH-26 recovered error prose loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message="Hit a transient tool error and recovered via retry, stopping without edits.`nCommand: do demo WP-01"} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'Recovered transient error prose with self-referential loop still blocks'
+    $r=Invoke-StopHook 'SH-27 non-engrelay turn' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='Explain this function.';last_assistant_message='Here is an explanation.'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Non-EngRelay turn fails open'
+    $r=Invoke-StopHook 'SH-28 plan mode ignored' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay plan demo';last_assistant_message='Plan written.'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'Non-execution plan mode ignored'
+    $r=Invoke-StopHook 'SH-29 malformed JSON' 'codex' $hkProj '{not valid json'
+    Assert-HookAllow $r 'codex' 'Malformed stdin JSON fails open'
+    $r=Invoke-StopHook 'SH-30 malformed JSON agy' 'agy' $hkProj '{not valid json'
+    Assert-HookAllow $r 'agy' 'Malformed stdin JSON fails open for Agy with {}'
+    $r=Invoke-StopHook 'SH-31 missing transcript agy' 'agy' $hkProj (@{continuationActive=$false;terminationReason='NO_TOOL_CALL';lastUserInput='/engrelay do demo WP-01';transcriptPath=(Join-Path $hkProj 'missing.jsonl')} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'agy' 'Missing transcript fails open for Agy'
+    Write-Project $hkProj 'corrupt.jsonl' "{bad line`n"
+    $r=Invoke-StopHook 'SH-32 corrupt transcript agy' 'agy' $hkProj (@{continuationActive=$false;terminationReason='NO_TOOL_CALL';lastUserInput='/engrelay do demo WP-01';transcriptPath=(Join-Path $hkProj 'corrupt.jsonl')} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'agy' 'Corrupt transcript fails open for Agy'
+
+    # 14. -StopHookTarget lifecycle, merge/upgrade/uninstall ownership, doctor checks & update-snapshot projection check
+    Assert (Test-Path -LiteralPath (Join-Path $v2 'docs/engrelay/scripts/stop-hook.ps1') -PathType Leaf) 'Default v2 install deploys scripts/stop-hook.ps1'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $v2 '.codex/hooks.json')) -and -not (Test-Path -LiteralPath (Join-Path $v2 '.agents/hooks.json')) -and -not (Test-Path -LiteralPath (Join-Path $v2 '.grok/hooks/engrelay-stop.json'))) 'Default v2 install deploys zero host hooks'
+    $defDoc=Doctor 'SH-LIF-01 default doctor notices' $v2 $doctorRel $true $PackageRoot 'Stop hooks: none installed.'
+    Assert ($defDoc.Contains('Notice: SkillTarget=none')) 'Doctor emits neutral SkillTarget=none notice'
+
+    # Empty-dir install with -StopHookTarget all & clean uninstall
+    $hkAll=New-Project 'stop-hook-all'
+    Write-Project $hkAll 'AGENTS.md' 'Original.'
+    $null=Call 'SH-LIF-02 install all hooks' $hkAll @('-Action','Install','-StopHookTarget','all')
+    Assert ((State $hkAll).stopHookTargets -join ',' -ceq 'agy,codex,grok') 'Manifest stores canonical sorted stopHookTargets'
+    Assert (Test-Path -LiteralPath (Join-Path $hkAll '.codex/hooks.json') -PathType Leaf) 'Codex hooks.json created'
+    Assert (Test-Path -LiteralPath (Join-Path $hkAll '.agents/hooks.json') -PathType Leaf) 'Agy hooks.json created'
+    Assert (Test-Path -LiteralPath (Join-Path $hkAll '.grok/hooks/engrelay-stop.json') -PathType Leaf) 'Grok engrelay-stop.json created'
+    $agyJson=Get-Content -LiteralPath (Join-Path $hkAll '.agents/hooks.json') -Raw | ConvertFrom-Json
+    Assert ($agyJson.'engrelay-stop'.Stop[0].command.Contains('../docs/engrelay/scripts/stop-hook.ps1')) 'Agy hook uses ../docs/engrelay/scripts/stop-hook.ps1'
+    $allDoc=Doctor 'SH-LIF-03 doctor all hooks' $hkAll $doctorRel $true $PackageRoot 'Stop hooks verified (static integrity only): agy,codex,grok'
+    Assert ($allDoc.Contains('host trust authorization')) 'Doctor emits host trust disclaimer'
+    $null=Call 'SH-LIF-04 uninstall all hooks' $hkAll @('-Action','Uninstall')
+    Assert (-not (Test-Path -LiteralPath (Join-Path $hkAll '.codex')) -and -not (Test-Path -LiteralPath (Join-Path $hkAll '.agents')) -and -not (Test-Path -LiteralPath (Join-Path $hkAll '.grok'))) 'Uninstall removes non-preexisting hook files and empty parent dirs'
+
+    # Merge into preexisting Codex & Agy hooks.json, add extra user hooks, SetMode, Upgrade, doctor & Uninstall preserve user hooks
+    $hkMerge=New-Project 'stop-hook-merge'
+    Write-Project $hkMerge 'AGENTS.md' 'Original.'
+    Write-Project $hkMerge '.codex/hooks.json' '{"userMeta":"keep","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo pre"}]}],"Stop":[{"hooks":[{"type":"command","command":"echo user-stop"}]}]}}'
+    Write-Project $hkMerge '.agents/hooks.json' '{"user-hook":{"Stop":[{"type":"command","command":"echo user-agy"}]}}'
+    $null=Call 'SH-LIF-05 merge install codex,agy' $hkMerge @('-Action','Install','-StopHookTarget','codex,agy')
+    $ms=State $hkMerge
+    $codexRec=$ms.files | Where-Object { $_.path -ceq '.codex/hooks.json' }
+    $agyRec=$ms.files | Where-Object { $_.path -ceq '.agents/hooks.json' }
+    Assert ($codexRec.preexisting -eq $true -and $agyRec.preexisting -eq $true) 'Merged hook records mark preexisting=true'
+    # User adds another hook after install
+    $cObj=Get-Content -LiteralPath (Join-Path $hkMerge '.codex/hooks.json') -Raw | ConvertFrom-Json
+    $cList=New-Object 'Collections.ArrayList'
+    foreach ($g in $cObj.hooks.Stop) { $null=$cList.Add($g) }
+    $null=$cList.Add([pscustomobject]@{hooks=@([pscustomobject]@{type='command';command='echo later-user'})})
+    $cObj.hooks.Stop=$cList
+    Write-Project $hkMerge '.codex/hooks.json' (($cObj | ConvertTo-Json -Depth 12)+"`n")
+    $aObj=Get-Content -LiteralPath (Join-Path $hkMerge '.agents/hooks.json') -Raw | ConvertFrom-Json
+    $aObj | Add-Member -MemberType NoteProperty -Name 'later-agy' -Value ([pscustomobject]@{Stop=@([pscustomobject]@{type='command';command='echo later'})})
+    Write-Project $hkMerge '.agents/hooks.json' (($aObj | ConvertTo-Json -Depth 12)+"`n")
+    $null=Doctor 'SH-LIF-06 doctor tolerates user hook additions' $hkMerge $doctorRel $true $PackageRoot 'Stop hooks verified'
+    $null=Call 'SH-LIF-07 SetMode preserves hooks and user additions' $hkMerge @('-Action','SetMode','-WorkflowMode','default')
+    $null=Call 'SH-LIF-08 Upgrade preserves hooks and user additions' $hkMerge @('-Action','Upgrade')
+    Assert ((State $hkMerge).stopHookTargets -join ',' -ceq 'agy,codex') 'Upgrade keeps stopHookTargets'
+    Assert ((Get-Content -LiteralPath (Join-Path $hkMerge '.codex/hooks.json') -Raw).Contains('echo later-user')) 'Upgrade retains user Codex addition'
+    Assert ((Get-Content -LiteralPath (Join-Path $hkMerge '.agents/hooks.json') -Raw).Contains('later-agy')) 'Upgrade retains user Agy addition'
+    $null=Call 'SH-LIF-09 Uninstall strips only managed entries' $hkMerge @('-Action','Uninstall')
+    $cAfter=Get-Content -LiteralPath (Join-Path $hkMerge '.codex/hooks.json') -Raw
+    $aAfter=Get-Content -LiteralPath (Join-Path $hkMerge '.agents/hooks.json') -Raw
+    Assert ($cAfter.Contains('echo user-stop') -and $cAfter.Contains('echo later-user') -and -not $cAfter.Contains('stop-hook.ps1')) 'Uninstall preserves user Codex hooks and removes managed entry'
+    Assert ($aAfter.Contains('user-hook') -and $aAfter.Contains('later-agy') -and -not $aAfter.Contains('engrelay-stop')) 'Uninstall preserves user Agy hooks and removes managed entry'
+
+    # Refusals (zero-write): corrupt JSON, wrong type, unmanaged key/entry, differing grok file, target change, full/lite, mixed none
+    $hkBad1=New-Project 'stop-hook-corrupt'
+    Write-Project $hkBad1 '.codex/hooks.json' '{corrupt'
+    $null=Call 'SH-LIF-10 corrupt JSON refuses' $hkBad1 @('-Action','Install','-StopHookTarget','codex') $false $true $PackageRoot 'Corrupted hook JSON'
+    $hkBad2=New-Project 'stop-hook-wrong-type'
+    Write-Project $hkBad2 '.codex/hooks.json' '{"hooks":{"Stop":"not-an-array"}}'
+    $null=Call 'SH-LIF-11 wrong Stop type refuses' $hkBad2 @('-Action','Install','-StopHookTarget','codex') $false $true $PackageRoot 'Invalid ''hooks.Stop'' property type'
+    $hkBad3=New-Project 'stop-hook-unmanaged-agy'
+    Write-Project $hkBad3 '.agents/hooks.json' '{"engrelay-stop":{"Stop":[]}}'
+    $null=Call 'SH-LIF-12 unmanaged engrelay-stop refuses' $hkBad3 @('-Action','Install','-StopHookTarget','agy') $false $true $PackageRoot 'Conflicting unmanaged hook key'
+    $hkBad4=New-Project 'stop-hook-unmanaged-codex'
+    Write-Project $hkBad4 '.codex/hooks.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"pwsh docs/engrelay/scripts/stop-hook.ps1 -HostFormat codex"}]}]}}'
+    $null=Call 'SH-LIF-13 unmanaged codex stop-hook refuses' $hkBad4 @('-Action','Install','-StopHookTarget','codex') $false $true $PackageRoot 'Conflicting unmanaged stop-hook.ps1'
+    $hkBad5=New-Project 'stop-hook-grok-conflict'
+    Write-Project $hkBad5 '.grok/hooks/engrelay-stop.json' '{"custom":true}'
+    $null=Call 'SH-LIF-14 differing grok file refuses' $hkBad5 @('-Action','Install','-StopHookTarget','grok') $false $true $PackageRoot 'Refusing differing existing file'
+    $null=Call 'SH-LIF-15 change StopHookTarget refused' $v2 @('-Action','Install','-StopHookTarget','codex') $false $true $PackageRoot 'Uninstall before changing StopHookTarget'
+    $fullRefuse=New-Project 'stop-hook-full-refuse'
+    $null=Call 'SH-LIF-16 full rejects StopHookTarget' $fullRefuse @('-Action','Install','-WorkflowProfile','full','-StopHookTarget','codex') $false $true $PackageRoot 'WorkflowProfile v2 only'
+    $liteRefuse=New-Project 'stop-hook-lite-refuse'
+    $null=Call 'SH-LIF-17 lite rejects StopHookTarget' $liteRefuse @('-Action','Install','-WorkflowProfile','lite','-StopHookTarget','agy') $false $true $PackageRoot 'WorkflowProfile v2 only'
+    $noneMix=New-Project 'stop-hook-none-mix'
+    $null=Call 'SH-LIF-18 none mixed rejected' $noneMix @('-Action','Install','-StopHookTarget','none,codex') $false $true $PackageRoot 'cannot be combined'
+
+    # Doctor detects tampered / deleted / corrupted managed hooks
+    $hkDrift=New-Project 'stop-hook-drift'
+    $null=Call 'SH-LIF-19 drift install all' $hkDrift @('-Action','Install','-StopHookTarget','all')
+    $origAgy=[IO.File]::ReadAllText((Join-Path $hkDrift '.agents/hooks.json'))
+    Write-Project $hkDrift '.agents/hooks.json' ($origAgy.Replace('stop-hook.ps1','tampered.ps1'))
+    $null=Doctor 'SH-LIF-20 doctor catches tampered Agy' $hkDrift $doctorRel $false $PackageRoot 'Managed hook drifted'
+    Write-Project $hkDrift '.agents/hooks.json' $origAgy
+    $origCodex=[IO.File]::ReadAllText((Join-Path $hkDrift '.codex/hooks.json'))
+    Write-Project $hkDrift '.codex/hooks.json' '{"hooks":{"Stop":[]}}'
+    $null=Doctor 'SH-LIF-21 doctor catches missing Codex entry' $hkDrift $doctorRel $false $PackageRoot 'Managed hook missing'
+    Write-Project $hkDrift '.codex/hooks.json' '{corrupt'
+    $null=Doctor 'SH-LIF-22 doctor catches corrupt Codex JSON' $hkDrift $doctorRel $false $PackageRoot 'Corrupted hook JSON'
+    Write-Project $hkDrift '.codex/hooks.json' $origCodex
+    Write-Project $hkDrift '.grok/hooks/engrelay-stop.json' '{"tampered":true}'
+    $null=Doctor 'SH-LIF-23 doctor catches tampered Grok file' $hkDrift $doctorRel $false $PackageRoot 'Modified installed file'
+
+    # update-snapshot rejects missing stop-hook.ps1
+    $missingStopHook=Join-Path $fixture 'missing-stop-hook-pkg'
+    Copy-Item -LiteralPath $PackageRoot -Destination $missingStopHook -Recurse
+    Remove-Item -LiteralPath (Join-Path $missingStopHook 'payload/docs/ai-collaboration/v2/scripts/stop-hook.ps1')
+    $shSnapThrew=$false
+    try { & (Join-Path $missingStopHook 'scripts/update-snapshot.ps1') -PackageRoot $missingStopHook -Version '9.0.0' -ForRelease | Out-Null }
+    catch { $shSnapThrew=$true }
+    Assert $shSnapThrew 'update-snapshot rejects missing v2 scripts/stop-hook.ps1'
+
+    # 15. Round 1 review repair regressions (C1-C8 + NOTE)
+    # C1: Single-target stopHookTargets array preserved across full lifecycle + tampered scalar rejected
+    foreach ($singleHook in @('codex','agy','grok')) {
+        $sp=New-Project ('single-hook-'+$singleHook)
+        Write-Project $sp 'AGENTS.md' 'Original.'
+        $null=Call ("C1 install "+$singleHook) $sp @('-Action','Install','-StopHookTarget',$singleHook)
+        $null=Call ("C1 Status "+$singleHook) $sp @('-Action','Status') $true $true $PackageRoot ('StopHookTarget='+$singleHook)
+        $null=Call ("C1 CheckVersion "+$singleHook) $sp @('-Action','CheckVersion') $true $true $PackageRoot 'upgrade=current'
+        $null=Doctor ("C1 doctor "+$singleHook) $sp $doctorRel $true $PackageRoot ('StopHookTarget='+$singleHook)
+        $null=Call ("C1 SetMode "+$singleHook) $sp @('-Action','SetMode','-WorkflowMode','default')
+        $null=Call ("C1 Upgrade "+$singleHook) $sp @('-Action','Upgrade')
+        $null=Call ("C1 Uninstall "+$singleHook) $sp @('-Action','Uninstall')
+    }
+    $scalarProj=New-Project 'single-hook-scalar-tamper'
+    Write-Project $scalarProj 'AGENTS.md' 'Original.'
+    $null=Call 'C1 scalar base install' $scalarProj @('-Action','Install','-StopHookTarget','codex')
+    $scalarM=Get-Content -LiteralPath (Join-Path $scalarProj '.ai-collaboration-install/manifest.json') -Raw
+    $scalarBad=$scalarM -replace '"stopHookTargets"\s*:\s*\[\s*"codex"\s*\]','"stopHookTargets": "codex"'
+    Write-Project $scalarProj '.ai-collaboration-install/manifest.json' $scalarBad
+    $null=Call 'C1 scalar stopHookTargets rejected' $scalarProj @('-Action','Status') $false $true $PackageRoot 'Invalid v2 stopHookTargets metadata'
+
+    # C2: Genuine prior-2.5.0 v2 layout (without stop-hook.ps1) upgrades cleanly; tampered prior layout rejected
+    $candPkg=Join-Path $fixture 'cand-9-0-0-pkg'
+    Copy-Item -LiteralPath $PackageRoot -Destination $candPkg -Recurse
+    & (Join-Path $candPkg 'scripts/update-snapshot.ps1') -PackageRoot $candPkg -Version '9.0.0' -ForRelease | Out-Null
+    foreach ($priorTarget in @('none','cursor')) {
+        $oldPkg=Join-Path $fixture ('prior-250-pkg-'+$priorTarget)
+        Copy-Item -LiteralPath $PackageRoot -Destination $oldPkg -Recurse
+        # Build a genuine prior-2.5.0 package copy by removing stop-hook.ps1 from v2 lists and disk
+        Remove-Item -LiteralPath (Join-Path $oldPkg 'payload/docs/ai-collaboration/v2/scripts/stop-hook.ps1')
+        $oldManage=Join-Path $oldPkg 'scripts/manage.ps1'
+        $oldManageTxt=([IO.File]::ReadAllText($oldManage)).Replace(",'scripts/stop-hook.ps1'",'')
+        [IO.File]::WriteAllText($oldManage,$oldManageTxt,$utf8)
+        $oldSnap=Join-Path $oldPkg 'scripts/update-snapshot.ps1'
+        $oldSnapTxt=([IO.File]::ReadAllText($oldSnap)).Replace(",'scripts/stop-hook.ps1'",'')
+        [IO.File]::WriteAllText($oldSnap,$oldSnapTxt,$utf8)
+        $oldDoc=Join-Path $oldPkg 'payload/docs/ai-collaboration/v2/scripts/doctor.ps1'
+        $oldDocTxt=([IO.File]::ReadAllText($oldDoc)).Replace(",'scripts/stop-hook.ps1'",'')
+        [IO.File]::WriteAllText($oldDoc,$oldDocTxt,$utf8)
+        & $oldSnap -PackageRoot $oldPkg -Version '2.5.0' -ForRelease | Out-Null
+        $priorProj=New-Project ('prior-v2-'+$priorTarget)
+        Write-Project $priorProj 'AGENTS.md' 'Original.'
+        $null=Call ("C2 prior install "+$priorTarget) $priorProj @('-Action','Install','-SkillTarget',$priorTarget) $true $false $oldPkg
+        $oldStatePath=Join-Path $priorProj '.ai-collaboration-install/manifest.json'
+        $oldState=Get-Content -LiteralPath $oldStatePath -Raw | ConvertFrom-Json
+        $oldState.PSObject.Properties.Remove('stopHookTargets')
+        [IO.File]::WriteAllText($oldStatePath,($oldState | ConvertTo-Json -Depth 8),$utf8)
+        Assert (-not (Test-Path -LiteralPath (Join-Path $priorProj 'docs/engrelay/scripts/stop-hook.ps1'))) ('Prior v2 lacks stop-hook.ps1 ('+$priorTarget+')')
+        $null=Call ("C2 CheckVersion sees prior "+$priorTarget) $priorProj @('-Action','CheckVersion') $true $true $candPkg 'upgrade=available'
+        $null=Call ("C2 Upgrade migrates prior "+$priorTarget) $priorProj @('-Action','Upgrade') $true $false $candPkg
+        Assert (Test-Path -LiteralPath (Join-Path $priorProj 'docs/engrelay/scripts/stop-hook.ps1') -PathType Leaf) ('Upgrade adds stop-hook.ps1 ('+$priorTarget+')')
+        $null=Doctor ("C2 doctor after upgrade "+$priorTarget) $priorProj $doctorRel $true $candPkg 'WorkflowProfile=v2'
+    }
+    $tamperPrior=New-Project 'prior-v2-tampered'
+    Write-Project $tamperPrior 'AGENTS.md' 'Original.'
+    $oldPkgNone=Join-Path $fixture 'prior-250-pkg-none'
+    $null=Call 'C2 tamper base install' $tamperPrior @('-Action','Install') $true $false $oldPkgNone
+    $tpPath=Join-Path $tamperPrior '.ai-collaboration-install/manifest.json'
+    $tpObj=Get-Content -LiteralPath $tpPath -Raw | ConvertFrom-Json
+    $tpObj.deploymentFingerprint='0'*64
+    [IO.File]::WriteAllText($tpPath,($tpObj | ConvertTo-Json -Depth 8),$utf8)
+    $null=Call 'C2 tampered prior layout refused' $tamperPrior @('-Action','Upgrade') $false $true $candPkg 'Invalid v2 deployment fingerprint or layout'
+
+    # C3: Lossless 19-level deep JSON merge, Upgrade, and Uninstall (no OrderedDictionary stringification)
+    function Build-DeepJson([int]$Levels,[string]$Leaf) {
+        $sb=New-Object Text.StringBuilder
+        for ($i=1; $i -le $Levels; $i++) { $null=$sb.Append('{"l'+$i+'":') }
+        $null=$sb.Append('"'+$Leaf+'"')
+        for ($i=1; $i -le $Levels; $i++) { $null=$sb.Append('}') }
+        return $sb.ToString()
+    }
+    $deepLeaf='deep-leaf-preserved-19'
+    $deepObj=Build-DeepJson 19 $deepLeaf
+    $hkDeep=New-Project 'stop-hook-deep-json'
+    Write-Project $hkDeep 'AGENTS.md' 'Original.'
+    Write-Project $hkDeep '.codex/hooks.json' ('{"nested":'+$deepObj+',"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo keep-codex"}]}]}}')
+    Write-Project $hkDeep '.agents/hooks.json' ('{"deepUser":'+$deepObj+'}')
+    $null=Call 'C3 merge 19-level JSON' $hkDeep @('-Action','Install','-StopHookTarget','codex,agy')
+    foreach ($hj in @('.codex/hooks.json','.agents/hooks.json')) {
+        $txt=[IO.File]::ReadAllText((Join-Path $hkDeep $hj))
+        Assert ($txt.Contains($deepLeaf) -and -not $txt.Contains('OrderedDictionary')) ('C3 install preserves 19-level JSON in '+$hj)
+    }
+    $null=Call 'C3 Upgrade 19-level JSON' $hkDeep @('-Action','Upgrade')
+    foreach ($hj in @('.codex/hooks.json','.agents/hooks.json')) {
+        $txt=[IO.File]::ReadAllText((Join-Path $hkDeep $hj))
+        Assert ($txt.Contains($deepLeaf) -and -not $txt.Contains('OrderedDictionary')) ('C3 upgrade preserves 19-level JSON in '+$hj)
+    }
+    $null=Call 'C3 Uninstall 19-level JSON' $hkDeep @('-Action','Uninstall')
+    foreach ($hj in @('.codex/hooks.json','.agents/hooks.json')) {
+        $txt=[IO.File]::ReadAllText((Join-Path $hkDeep $hj))
+        Assert ($txt.Contains($deepLeaf) -and -not $txt.Contains('OrderedDictionary') -and -not $txt.Contains('docs/engrelay/scripts/stop-hook.ps1')) ('C3 uninstall preserves 19-level JSON in '+$hj)
+    }
+
+    # NOTE: Unrelated tools/my-stop-hook.ps1 is NOT flagged as conflict and survives Upgrade/Uninstall
+    $hkUnrel=New-Project 'stop-hook-unrelated-script'
+    Write-Project $hkUnrel 'AGENTS.md' 'Original.'
+    Write-Project $hkUnrel '.codex/hooks.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"pwsh tools/my-stop-hook.ps1"}]}]}}'
+    $null=Call 'NOTE install ignores unrelated my-stop-hook.ps1' $hkUnrel @('-Action','Install','-StopHookTarget','codex')
+    $null=Call 'NOTE upgrade keeps unrelated my-stop-hook.ps1' $hkUnrel @('-Action','Upgrade')
+    $null=Call 'NOTE uninstall keeps unrelated my-stop-hook.ps1' $hkUnrel @('-Action','Uninstall')
+    Assert ([IO.File]::ReadAllText((Join-Path $hkUnrel '.codex/hooks.json')).Contains('tools/my-stop-hook.ps1')) 'NOTE unrelated hook preserved'
+    $hkExactConflict=New-Project 'stop-hook-exact-conflict'
+    Write-Project $hkExactConflict '.codex/hooks.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"pwsh docs/engrelay/scripts/stop-hook.ps1 -HostFormat codex"}]}]}}'
+    $null=Call 'NOTE exact managed path still conflicts' $hkExactConflict @('-Action','Install','-StopHookTarget','codex') $false $true $PackageRoot 'Conflicting unmanaged stop-hook.ps1'
+
+    # C4: Explicit invocation prefix only (questions, quotes, fenced blocks allowed; trailing notes still block)
+    foreach ($nonInv in @(
+        @{name='explain';prompt='Please explain the syntax of /engrelay do demo WP-01'},
+        @{name='quoted';prompt='What does "/engrelay do demo WP-01" do?'},
+        @{name='backtick';prompt='How do I use `$engrelay finish demo`?'},
+        @{name='fenced';prompt="Example:`n``````text`n/engrelay do demo WP-01`n``````"}
+    )) {
+        $r=Invoke-StopHook ('C4 non-invocation '+$nonInv.name) 'codex' $hkProj (@{stop_hook_active=$false;user_prompt=$nonInv.prompt;last_assistant_message='Here is the explanation.'} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'codex' ('C4 allows non-invocation: '+$nonInv.name)
+    }
+    $r=Invoke-StopHook 'C4 real invocation multiline notes' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt="/engrelay do demo WP-01`nKeep diffs minimal and run tests.";last_assistant_message='Not done yet.'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C4 real prefix invocation with multiline notes still blocks'
+
+    # C5: CRLF five-line cards (legal exits, cross-scope handoffs allow; CRLF self-loop blocks)
+    foreach ($crlfExit in @(
+        @{name='Wait';msg="1. Option one`r`nPrimary: Owner`r`nCommand: Wait`r`nAxes: Risk S`r`nGate: blocker`r`nAlternate: none`r`n"},
+        @{name='review';msg="Primary: Review`r`nCommand: review change demo`r`nAxes: Risk H`r`nGate: review`r`nAlternate: none`r`n"},
+        @{name='none';msg="Primary: Done`r`nCommand: none`r`nAxes: Risk S`r`nGate: closed`r`nAlternate: none`r`n"},
+        @{name='BLOCKED';msg="Exit status: BLOCKED`r`n"},
+        @{name='NEEDS_CONTEXT';msg="Status: NEEDS_CONTEXT`r`n"},
+        @{name='other WP';msg="Command: do demo WP-02`r`n"},
+        @{name='do to finish';msg="Command: finish demo`r`n"}
+    )) {
+        $r=Invoke-StopHook ('C5 CRLF exit '+$crlfExit.name) 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$crlfExit.msg} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'codex' ('C5 CRLF legal exit allowed: '+$crlfExit.name)
+    }
+    $r=Invoke-StopHook 'C5 CRLF cross-scope finish' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo scope: section 3';last_assistant_message="Primary: Remainder`r`nCommand: finish demo`r`nAxes: Risk S`r`nGate: rest`r`nAlternate: none`r`n"} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C5 CRLF cross-scope finish allowed'
+    $r=Invoke-StopHook 'C5 CRLF self-loop' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message="Status: DONE`r`nCommand: do demo WP-01`r`n"} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C5 CRLF self-loop still blocks'
+
+    # C6: Supplied missing/corrupt transcript fails open on Codex and Grok even with inline fields
+    $missingTr=Join-Path $hkProj 'does-not-exist.jsonl'
+    $corruptTr=Join-Path $hkProj 'corrupt-supplied.jsonl'
+    Write-Project $hkProj 'corrupt-supplied.jsonl' "{not-json`n"
+    foreach ($hf in @('codex','grok')) {
+        $r=Invoke-StopHook ('C6 missing transcript '+$hf) $hf $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01';transcript_path=$missingTr} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r $hf ('C6 missing supplied transcript fails open on '+$hf)
+        $r=Invoke-StopHook ('C6 corrupt transcript '+$hf) $hf $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01';transcript_path=$corruptTr} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r $hf ('C6 corrupt supplied transcript fails open on '+$hf)
+        $r=Invoke-StopHook ('C6 inline only '+$hf) $hf $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message='Command: do demo WP-01'} | ConvertTo-Json -Compress)
+        Assert-HookBlock $r $hf ('C6 inline-only without transcript_path still blocks on '+$hf)
+    }
+
+    # C7: Closed structured Trigger prefix allowlist (user_pause[: <note>] / host_hard_limit: <signal>, : or | separator)
+    $wpC7=Join-Path $hkProj '.ai/relay/demo/wp-01.md'
+    $finC7=Join-Path $hkProj '.ai/relay/demo/finish.md'
+    $badTriggers=@(
+        'ordinary research',
+        'explicit user pause',
+        'HTTP 429 quota exceeded',
+        'No user pause or hard limit',
+        '无用户暂停或硬限制',
+        '未收到宿主硬限制信号',
+        '未收到任何宿主硬限制信号',
+        '未收到任何用户暂停指令',
+        '用户没有要求保存断点',
+        'host error: permission denied',
+        'user did not request a pause',
+        '我估计额度耗尽',
+        '我估计额度耗尽，未收到任何硬限制信号',
+        'I estimate quota exhausted',
+        'host_hard_limit',
+        'host_hard_limit: ',
+        'host_hard_limit: <signal>',
+        'host_hard_limit: none',
+        'host_hard_limit | n/a',
+        'user_pause: <reason>',
+        'user_pause_extra: pause'
+    )
+    $goodTriggers=@(
+        'user_pause',
+        'user_pause: explicit pause before first edit',
+        'user_pause | 用户要求暂停，未收到任何宿主硬限制信号',
+        'USER_PAUSE: uppercase prefix',
+        '`user_pause: backtick wrapped`',
+        'host_hard_limit: HTTP 429 quota exceeded',
+        'host_hard_limit | 触发 429 限流，宿主硬限制信号',
+        'HOST_HARD_LIMIT: context_length_exceeded'
+    )
+    foreach ($modeSpec in @(
+        @{name='do';fileRel='.ai/relay/demo/wp-01.md';prompt='$engrelay do demo WP-01';reply='Command: do demo WP-01'},
+        @{name='finish';fileRel='.ai/relay/demo/finish.md';prompt='$engrelay finish demo';reply='Command: finish demo'}
+    )) {
+        foreach ($badTrig in $badTriggers) {
+            Write-Project $hkProj $modeSpec.fileRel ("# Target`r`n`r`n## Checkpoint`r`n- **turn_id**: turn-2`r`n- **Trigger**: "+$badTrig+"`r`n- **Done**: none`r`n")
+            $r=Invoke-StopHook ('C7 '+$modeSpec.name+' reject '+$badTrig) 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';user_prompt=$modeSpec.prompt;last_assistant_message=$modeSpec.reply} | ConvertTo-Json -Compress)
+            Assert-HookBlock $r 'codex' ('C7 '+$modeSpec.name+' blocks invalid/free-text trigger: '+$badTrig)
+        }
+        # Missing Trigger line entirely must block
+        Write-Project $hkProj $modeSpec.fileRel ("# Target`r`n`r`n## Checkpoint`r`n- **turn_id**: turn-2`r`n- **Done**: none`r`n")
+        $r=Invoke-StopHook ('C7 '+$modeSpec.name+' missing Trigger') 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';user_prompt=$modeSpec.prompt;last_assistant_message=$modeSpec.reply} | ConvertTo-Json -Compress)
+        Assert-HookBlock $r 'codex' ('C7 '+$modeSpec.name+' blocks checkpoint missing Trigger line')
+
+        foreach ($goodTrig in $goodTriggers) {
+            Write-Project $hkProj $modeSpec.fileRel ("# Target`r`n`r`n## Checkpoint`r`n- **turn_id**: turn-2`r`n- **Trigger**: "+$goodTrig+"`r`n- **Done**: none`r`n")
+            $r=Invoke-StopHook ('C7 '+$modeSpec.name+' allow '+$goodTrig) 'codex' $hkProj (@{stop_hook_active=$false;turn_id='turn-2';user_prompt=$modeSpec.prompt;last_assistant_message=$modeSpec.reply} | ConvertTo-Json -Compress)
+            Assert-HookAllow $r 'codex' ('C7 '+$modeSpec.name+' allows structured trigger: '+$goodTrig)
+        }
+    }
+    if (Test-Path -LiteralPath $wpC7) { Remove-Item -LiteralPath $wpC7 }
+    if (Test-Path -LiteralPath $finC7) { Remove-Item -LiteralPath $finC7 }
+
+    # C3 Round 2: Collision-safe root & nested dictionary keys (count, keys, values, contains, remove, note)
+    $hkShadow=New-Project 'stop-hook-shadow-keys'
+    Write-Project $hkShadow 'AGENTS.md' 'Original.'
+    $shadowCodex='{"count":0,"keys":"root-keys","values":"root-values","contains":"root-contains","remove":"root-remove","meta":{"count":0,"keys":"nested-keys","note":"keep"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo keep-codex"}]}]}}'
+    $shadowAgy='{"count":0,"keys":"agy-keys","meta":{"count":0,"keys":"nested-agy-keys","note":"keep"}}'
+    Write-Project $hkShadow '.codex/hooks.json' $shadowCodex
+    Write-Project $hkShadow '.agents/hooks.json' $shadowAgy
+    $null=Call 'C3R2 install shadow keys' $hkShadow @('-Action','Install','-StopHookTarget','codex,agy')
+    $null=Doctor 'C3R2 doctor after install' $hkShadow $doctorRel $true $PackageRoot 'Stop hooks verified'
+    $null=Call 'C3R2 Upgrade shadow keys' $hkShadow @('-Action','Upgrade')
+    $null=Doctor 'C3R2 doctor after upgrade' $hkShadow $doctorRel $true $PackageRoot 'Stop hooks verified'
+    foreach ($pair in @(@{f='.codex/hooks.json';k='root-keys';nk='nested-keys'},@{f='.agents/hooks.json';k='agy-keys';nk='nested-agy-keys'})) {
+        $obj=Get-Content -LiteralPath (Join-Path $hkShadow $pair.f) -Raw | ConvertFrom-Json
+        Assert ($obj.count -eq 0 -and $obj.keys -ceq $pair.k -and $obj.meta.count -eq 0 -and $obj.meta.keys -ceq $pair.nk -and $obj.meta.note -ceq 'keep') ('C3R2 preserves shadow keys before uninstall in '+$pair.f)
+    }
+    $null=Call 'C3R2 Uninstall shadow keys' $hkShadow @('-Action','Uninstall')
+    $cPost=Get-Content -LiteralPath (Join-Path $hkShadow '.codex/hooks.json') -Raw | ConvertFrom-Json
+    Assert ($cPost.count -eq 0 -and $cPost.keys -ceq 'root-keys' -and $cPost.values -ceq 'root-values' -and $cPost.contains -ceq 'root-contains' -and $cPost.remove -ceq 'root-remove' -and $cPost.meta.count -eq 0 -and $cPost.meta.keys -ceq 'nested-keys' -and $cPost.meta.note -ceq 'keep' -and $cPost.hooks.Stop.Count -eq 1 -and $cPost.hooks.Stop[0].hooks[0].command -ceq 'echo keep-codex') 'C3R2 uninstall preserves all Codex shadow keys and user Stop hook'
+    $aPost=Get-Content -LiteralPath (Join-Path $hkShadow '.agents/hooks.json') -Raw | ConvertFrom-Json
+    Assert ($aPost.count -eq 0 -and $aPost.keys -ceq 'agy-keys' -and $aPost.meta.count -eq 0 -and $aPost.meta.keys -ceq 'nested-agy-keys' -and $aPost.meta.note -ceq 'keep' -and $null -eq $aPost.PSObject.Properties['engrelay-stop']) 'C3R2 uninstall preserves all Agy shadow keys and strips engrelay-stop'
+
+    # C3 Round 2 exact reviewer reproducer: {count:0,hooks:{Stop:[{hooks:[{command:keep}]}]}}
+    $hkRepro=New-Project 'stop-hook-count-zero-repro'
+    Write-Project $hkRepro 'AGENTS.md' 'Original.'
+    Write-Project $hkRepro '.codex/hooks.json' '{"count":0,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo keep"}]}]}}'
+    $null=Call 'C3R2 repro install' $hkRepro @('-Action','Install','-StopHookTarget','codex')
+    $null=Call 'C3R2 repro uninstall' $hkRepro @('-Action','Uninstall')
+    $repPost=Get-Content -LiteralPath (Join-Path $hkRepro '.codex/hooks.json') -Raw | ConvertFrom-Json
+    Assert ($repPost.count -eq 0 -and $repPost.hooks.Stop.Count -eq 1 -and $repPost.hooks.Stop[0].hooks[0].command -ceq 'echo keep') 'C3R2 exact count:0 repro preserves root count and user Stop hook'
+
+    # C8: Bilingual docs no longer instruct editing managed hook entries to pwsh
+    foreach ($docFile in @('README.md','README.zh-CN.md','payload/docs/ai-collaboration/v2/README.md','payload/docs/ai-collaboration/v2/README.zh-CN.md')) {
+        $dtxt=[IO.File]::ReadAllText((Join-Path $PackageRoot $docFile))
+        Assert (-not $dtxt.Contains('replace `powershell` with `pwsh`') -and -not $dtxt.Contains('替换为 `pwsh`')) ('C8 doc does not instruct mutating managed hook: '+$docFile)
+    }
 } finally {
     if ($LogPath) {
         $path=[IO.Path]::GetFullPath($LogPath); $null=New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force

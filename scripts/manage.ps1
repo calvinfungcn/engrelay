@@ -6,6 +6,7 @@ param(
     [string]$SkillTarget = 'none',
     [ValidateSet('v2', 'full', 'lite')][string]$WorkflowProfile,
     [ValidateSet('optional', 'default', 'disabled')][string]$WorkflowMode = 'optional',
+    [string[]]$StopHookTarget = @('none'),
     [switch]$Preview
 )
 
@@ -16,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 if ($WorkflowProfile) { $WorkflowProfile = $WorkflowProfile.ToLowerInvariant() }
 $WorkflowMode = $WorkflowMode.ToLowerInvariant()
 $SkillTarget = $SkillTarget.ToLowerInvariant()
+$script:resolvedStopHookTargets = @()
 $packageRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
 $stateRoot = Join-Path $ProjectRoot '.ai-collaboration-install'
@@ -129,14 +131,515 @@ function Get-SkillCopyPath([string]$Relative, [string]$SelectedTarget) {
     return $null
 }
 
-function Get-BasePlan {
+function Resolve-StopHookTargets([string[]]$RawTargets) {
+    $tokens = New-Object 'Collections.Generic.List[string]'
+    foreach ($entry in @($RawTargets)) {
+        if ([string]::IsNullOrWhiteSpace($entry)) { throw 'Invalid StopHookTarget value: empty' }
+        foreach ($part in ($entry -split ',')) {
+            $norm = $part.Trim().ToLowerInvariant()
+            if ([string]::IsNullOrWhiteSpace($norm)) { throw "Invalid StopHookTarget value: $entry" }
+            if ($norm -notin @('none', 'codex', 'agy', 'grok', 'all')) {
+                throw "Invalid StopHookTarget value: $norm (allowed: none, codex, agy, grok, all)"
+            }
+            $tokens.Add($norm)
+        }
+    }
+    if ($tokens.Count -eq 0) { return @() }
+    if ($tokens -contains 'none') {
+        if ($tokens.Count -gt 1) { throw "StopHookTarget 'none' cannot be combined with other targets" }
+        return @()
+    }
+    $expanded = New-Object 'Collections.Generic.List[string]'
+    foreach ($t in $tokens) {
+        if ($t -ceq 'all') {
+            foreach ($h in @('agy', 'codex', 'grok')) {
+                if (-not $expanded.Contains($h)) { $expanded.Add($h) }
+            }
+        } elseif (-not $expanded.Contains($t)) {
+            $expanded.Add($t)
+        }
+    }
+    $arr = [string[]]$expanded.ToArray()
+    [Array]::Sort($arr, [StringComparer]::Ordinal)
+    return $arr
+}
+
+function ConvertTo-JsonString([string]$Text) {
+    $sb = New-Object Text.StringBuilder ($Text.Length + 2)
+    $null = $sb.Append('"')
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        switch ([int]$ch) {
+            34 { $null = $sb.Append('\"') }
+            92 { $null = $sb.Append('\\') }
+            8  { $null = $sb.Append('\b') }
+            12 { $null = $sb.Append('\f') }
+            10 { $null = $sb.Append('\n') }
+            13 { $null = $sb.Append('\r') }
+            9  { $null = $sb.Append('\t') }
+            default {
+                if ([int]$ch -lt 32) {
+                    $null = $sb.AppendFormat('\u{0:x4}', [int]$ch)
+                } else {
+                    $null = $sb.Append($ch)
+                }
+            }
+        }
+    }
+    $null = $sb.Append('"')
+    return $sb.ToString()
+}
+
+$script:dictCountProp = [Collections.ICollection].GetProperty('Count')
+$script:dictEnumMethod = [Collections.IDictionary].GetMethod('GetEnumerator')
+$script:dictContainsMethod = [Collections.IDictionary].GetMethod('Contains')
+$script:dictRemoveMethod = [Collections.IDictionary].GetMethod('Remove')
+$script:dictItemProp = [Collections.IDictionary].GetProperty('Item')
+
+function Get-DictCount([Collections.IDictionary]$Dict) {
+    return [int]$script:dictCountProp.GetValue($Dict, $null)
+}
+
+function Get-DictEntries([Collections.IDictionary]$Dict) {
+    $list = New-Object 'Collections.Generic.List[object]'
+    $enum = $script:dictEnumMethod.Invoke($Dict, $null)
+    while ($enum.MoveNext()) {
+        $list.Add([pscustomobject]@{ Key = [string]$enum.Key; Value = $enum.Value })
+    }
+    return $list.ToArray()
+}
+
+function Test-DictHasKey([Collections.IDictionary]$Dict, [string]$Key) {
+    return [bool]$script:dictContainsMethod.Invoke($Dict, @([object]$Key))
+}
+
+function Get-DictEntry([Collections.IDictionary]$Dict, [string]$Key) {
+    if (-not (Test-DictHasKey $Dict $Key)) {
+        return [pscustomobject]@{ Found = $false; Value = $null }
+    }
+    return [pscustomobject]@{ Found = $true; Value = $script:dictItemProp.GetValue($Dict, @([object]$Key)) }
+}
+
+function Set-DictValue([Collections.IDictionary]$Dict, [string]$Key, [object]$Value) {
+    $script:dictItemProp.SetValue($Dict, $Value, @([object]$Key))
+}
+
+function Remove-DictKey([Collections.IDictionary]$Dict, [string]$Key) {
+    $null = $script:dictRemoveMethod.Invoke($Dict, @([object]$Key))
+}
+
+function ConvertTo-CanonicalJson([object]$Value, [int]$Depth = 0, [int]$MaxDepth = 96) {
+    if ($Depth -gt $MaxDepth) { throw "Hook JSON nesting depth exceeds supported limit ($MaxDepth)" }
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
+    if ($Value -is [string]) { return (ConvertTo-JsonString $Value) }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [int16] -or $Value -is [byte]) {
+        return [Convert]::ToString($Value, [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [System.Array] -or $Value -is [Collections.IList]) {
+        $items = New-Object 'Collections.Generic.List[string]'
+        foreach ($el in $Value) { $items.Add((ConvertTo-CanonicalJson $el ($Depth + 1) $MaxDepth)) }
+        return '[' + ($items -join ',') + ']'
+    }
+    if ($Value -is [Collections.IDictionary]) {
+        $entries = @(Get-DictEntries $Value | Sort-Object -Property @{ Expression = { $_.Key } } -CaseSensitive)
+        # Sort strictly by Ordinal string comparison for PS 5.1 / PS 7 parity
+        $keys = [string[]]@($entries | ForEach-Object { [string]$_.Key })
+        [Array]::Sort($keys, [StringComparer]::Ordinal)
+        $byKey = @{}
+        foreach ($e in $entries) { Set-DictValue $byKey $e.Key $e.Value }
+        $pairs = New-Object 'Collections.Generic.List[string]'
+        foreach ($k in $keys) {
+            $pairs.Add((ConvertTo-JsonString $k) + ':' + (ConvertTo-CanonicalJson (Get-DictEntry $byKey $k).Value ($Depth + 1) $MaxDepth))
+        }
+        return '{' + ($pairs -join ',') + '}'
+    }
+    if ($Value -is [pscustomobject]) {
+        $props = [string[]]@($Value.PSObject.Properties | ForEach-Object { [string]$_.Name })
+        [Array]::Sort($props, [StringComparer]::Ordinal)
+        $pairs = New-Object 'Collections.Generic.List[string]'
+        foreach ($p in $props) {
+            $pairs.Add((ConvertTo-JsonString $p) + ':' + (ConvertTo-CanonicalJson $Value.PSObject.Properties[$p].Value ($Depth + 1) $MaxDepth))
+        }
+        return '{' + ($pairs -join ',') + '}'
+    }
+    throw "Unsupported JSON value type: $($Value.GetType().FullName)"
+}
+
+function ConvertTo-PrettyJson([object]$Value, [int]$Indent = 0, [int]$MaxDepth = 96) {
+    if ($Indent -gt $MaxDepth) { throw "Hook JSON nesting depth exceeds supported limit ($MaxDepth)" }
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
+    if ($Value -is [string]) { return (ConvertTo-JsonString $Value) }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [int16] -or $Value -is [byte]) {
+        return [Convert]::ToString($Value, [Globalization.CultureInfo]::InvariantCulture)
+    }
+    $pad = '  ' * $Indent
+    $innerPad = '  ' * ($Indent + 1)
+    if ($Value -is [System.Array] -or $Value -is [Collections.IList]) {
+        if ($Value.Count -eq 0) { return '[]' }
+        $items = New-Object 'Collections.Generic.List[string]'
+        foreach ($el in $Value) {
+            $items.Add($innerPad + (ConvertTo-PrettyJson $el ($Indent + 1) $MaxDepth))
+        }
+        return "[`n" + ($items -join ",`n") + "`n$pad]"
+    }
+    if ($Value -is [Collections.IDictionary]) {
+        if ((Get-DictCount $Value) -eq 0) { return '{}' }
+        $pairs = New-Object 'Collections.Generic.List[string]'
+        foreach ($entry in @(Get-DictEntries $Value)) {
+            $pairs.Add($innerPad + (ConvertTo-JsonString $entry.Key) + ': ' + (ConvertTo-PrettyJson $entry.Value ($Indent + 1) $MaxDepth))
+        }
+        return "{`n" + ($pairs -join ",`n") + "`n$pad}"
+    }
+    if ($Value -is [pscustomobject]) {
+        $props = @($Value.PSObject.Properties)
+        if ($props.Count -eq 0) { return '{}' }
+        $pairs = New-Object 'Collections.Generic.List[string]'
+        foreach ($prop in $props) {
+            $pairs.Add($innerPad + (ConvertTo-JsonString ([string]$prop.Name)) + ': ' + (ConvertTo-PrettyJson $prop.Value ($Indent + 1) $MaxDepth))
+        }
+        return "{`n" + ($pairs -join ",`n") + "`n$pad}"
+    }
+    throw "Unsupported JSON value type: $($Value.GetType().FullName)"
+}
+
+function ConvertTo-MutableJson([object]$Value, [int]$Depth = 0, [int]$MaxDepth = 96) {
+    if ($Depth -gt $MaxDepth) { throw "Hook JSON nesting depth exceeds supported limit ($MaxDepth)" }
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [string] -or $Value -is [bool] -or $Value -is [ValueType]) { return $Value }
+    if ($Value -is [System.Array] -or $Value -is [Collections.IList]) {
+        $list = New-Object 'Collections.ArrayList'
+        foreach ($el in $Value) { $null = $list.Add((ConvertTo-MutableJson $el ($Depth + 1) $MaxDepth)) }
+        return ,$list
+    }
+    if ($Value -is [Collections.IDictionary]) {
+        $map = [ordered]@{}
+        foreach ($entry in @(Get-DictEntries $Value)) {
+            Set-DictValue $map $entry.Key (ConvertTo-MutableJson $entry.Value ($Depth + 1) $MaxDepth)
+        }
+        return $map
+    }
+    if ($Value -is [pscustomobject]) {
+        $map = [ordered]@{}
+        foreach ($prop in $Value.PSObject.Properties) {
+            Set-DictValue $map ([string]$prop.Name) (ConvertTo-MutableJson $prop.Value ($Depth + 1) $MaxDepth)
+        }
+        return $map
+    }
+    throw "Unsupported JSON value type: $($Value.GetType().FullName)"
+}
+
+function Get-StateStopHookTargets([object]$State) {
+    if ($null -eq $State) { return @() }
+    $prop = $State.PSObject.Properties['stopHookTargets']
+    if ($null -eq $prop -or $null -eq $prop.Value) { return @() }
+    if ($prop.Value -is [string] -or -not ($prop.Value -is [System.Array] -or $prop.Value -is [Collections.IList])) {
+        throw 'Invalid v2 stopHookTargets metadata'
+    }
+    return @($prop.Value | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { [string]$_ })
+}
+
+function Test-IsJsonObject([object]$Value) {
+    return ($null -ne $Value -and -not ($Value -is [string]) -and -not ($Value -is [System.Array] -or $Value -is [Collections.IList]) -and ($Value -is [Collections.IDictionary] -or $Value -is [pscustomobject]))
+}
+
+function Test-IsJsonArray([object]$Value) {
+    return ($null -ne $Value -and -not ($Value -is [string]) -and ($Value -is [System.Array] -or $Value -is [Collections.IList]))
+}
+
+function Read-JsonObject([string]$Path) {
+    $info = Read-FileInfo $Path
+    if ([string]::IsNullOrWhiteSpace($info.Text)) {
+        throw "Corrupted hook JSON (empty file): $Path"
+    }
+    try {
+        $parsed = $info.Text | ConvertFrom-Json
+    } catch {
+        throw "Corrupted hook JSON ($($_.Exception.Message)): $Path"
+    }
+    if (-not (Test-IsJsonObject $parsed)) {
+        throw "Hook JSON root must be an object: $Path"
+    }
+    return [pscustomobject]@{ Object = (ConvertTo-MutableJson $parsed); Bom = $info.Bom }
+}
+
+function Get-StopHookSpec([string]$HookName) {
+    if ($HookName -ceq 'codex') {
+        $cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File docs/engrelay/scripts/stop-hook.ps1 -HostFormat codex'
+        $entry = [ordered]@{ hooks = @([ordered]@{ type = 'command'; command = $cmd }) }
+        $canonical = ConvertTo-CanonicalJson $entry
+        $entryBytes = $utf8.GetBytes($canonical)
+        return [pscustomobject]@{
+            path = '.codex/hooks.json'
+            kind = 'hook-json'
+            source = $null
+            hookFormat = 'codex'
+            managedKey = $cmd
+            managedEntry = $entry
+            managedEntryHash = (Get-Hash $entryBytes)
+            managedEntryBytes = $entryBytes
+            contentBytes = $null
+        }
+    }
+    if ($HookName -ceq 'agy') {
+        $cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File ../docs/engrelay/scripts/stop-hook.ps1 -HostFormat agy'
+        $entry = [ordered]@{ Stop = @([ordered]@{ type = 'command'; command = $cmd }) }
+        $canonical = ConvertTo-CanonicalJson $entry
+        $entryBytes = $utf8.GetBytes($canonical)
+        return [pscustomobject]@{
+            path = '.agents/hooks.json'
+            kind = 'hook-json'
+            source = $null
+            hookFormat = 'agy'
+            managedKey = 'engrelay-stop'
+            managedEntry = $entry
+            managedEntryHash = (Get-Hash $entryBytes)
+            managedEntryBytes = $entryBytes
+            contentBytes = $null
+        }
+    }
+    if ($HookName -ceq 'grok') {
+        $cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -File docs/engrelay/scripts/stop-hook.ps1 -HostFormat grok'
+        $doc = [ordered]@{
+            hooks = [ordered]@{
+                Stop = @(
+                    [ordered]@{
+                        matcher = ''
+                        hooks = @([ordered]@{ type = 'command'; command = $cmd })
+                    }
+                )
+            }
+        }
+        $jsonText = (($doc | ConvertTo-Json -Depth 8) -replace "`r`n", "`n") + "`n"
+        return [pscustomobject]@{
+            path = '.grok/hooks/engrelay-stop.json'
+            kind = 'file'
+            source = $null
+            contentBytes = $utf8.GetBytes($jsonText)
+        }
+    }
+    throw "Unsupported StopHookTarget: $HookName"
+}
+
+function Get-PlanItemBytes([object]$Item) {
+    if ($null -ne $Item.PSObject.Properties['contentBytes'] -and $null -ne $Item.contentBytes) {
+        return [byte[]]$Item.contentBytes
+    }
+    return [IO.File]::ReadAllBytes($Item.source)
+}
+
+function Test-GroupContainsStopHook([object]$Group) {
+    if (-not (Test-IsJsonObject $Group)) { return $false }
+    $hooksEntry = Get-DictEntry $Group 'hooks'
+    if (-not $hooksEntry.Found -or -not (Test-IsJsonArray $hooksEntry.Value)) { return $false }
+    foreach ($h in $hooksEntry.Value) {
+        if (Test-IsJsonObject $h) {
+            $cmdEntry = Get-DictEntry $h 'command'
+            if ($cmdEntry.Found -and ([string]$cmdEntry.Value -match '(?i)(?:^|[\s"''])(?:\.\.?[/\\])?docs[/\\]engrelay[/\\]scripts[/\\]stop-hook\.ps1(?:$|[\s"''])')) { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-GroupMatchesManagedKey([object]$Group, [string]$ManagedKey) {
+    if (-not (Test-IsJsonObject $Group)) { return $false }
+    $hooksEntry = Get-DictEntry $Group 'hooks'
+    if (-not $hooksEntry.Found -or -not (Test-IsJsonArray $hooksEntry.Value) -or $hooksEntry.Value.Count -ne 1) { return $false }
+    $h = $hooksEntry.Value[0]
+    if (-not (Test-IsJsonObject $h)) { return $false }
+    $cmdEntry = Get-DictEntry $h 'command'
+    return ($cmdEntry.Found -and ([string]$cmdEntry.Value -ceq $ManagedKey))
+}
+
+function Format-HookJsonBytes([object]$Obj, [bool]$Bom) {
+    $text = (ConvertTo-PrettyJson $Obj 0 96) + "`n"
+    return (Encode-Text $text $Bom)
+}
+
+function Merge-HookJson([string]$Path, [object]$Item, [object]$ExistingRecord) {
+    $existed = Test-Path -LiteralPath $Path -PathType Leaf
+    $bom = $false
+    if ($existed) {
+        $parsedInfo = Read-JsonObject $Path
+        $root = $parsedInfo.Object
+        $bom = $parsedInfo.Bom
+    } else {
+        $root = [ordered]@{}
+    }
+    if ($Item.hookFormat -ceq 'agy') {
+        $key = [string]$Item.managedKey
+        $entryObj = Get-DictEntry $root $key
+        if ($entryObj.Found) {
+            if ($null -eq $ExistingRecord) {
+                throw "Conflicting unmanaged hook key '$key' in $($Item.path)"
+            }
+            $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $entryObj.Value)))
+            if ($actualHash -cne [string]$ExistingRecord.managedEntryHash) {
+                throw "Managed hook drifted: $($Item.path)"
+            }
+            Set-DictValue $root $key (ConvertTo-MutableJson $Item.managedEntry)
+        } elseif ($null -ne $ExistingRecord) {
+            throw "Managed hook missing: $($Item.path)"
+        } else {
+            Set-DictValue $root $key (ConvertTo-MutableJson $Item.managedEntry)
+        }
+    } elseif ($Item.hookFormat -ceq 'codex') {
+        $hooksEntry = Get-DictEntry $root 'hooks'
+        if ($hooksEntry.Found) {
+            if (-not (Test-IsJsonObject $hooksEntry.Value)) {
+                throw "Invalid 'hooks' property type in $($Item.path)"
+            }
+            $hooksObj = $hooksEntry.Value
+        } else {
+            $hooksObj = [ordered]@{}
+            Set-DictValue $root 'hooks' $hooksObj
+        }
+        $stopEntry = Get-DictEntry $hooksObj 'Stop'
+        if ($stopEntry.Found) {
+            if (-not (Test-IsJsonArray $stopEntry.Value)) {
+                throw "Invalid 'hooks.Stop' property type in $($Item.path)"
+            }
+            $stopArr = $stopEntry.Value
+        } else {
+            $stopArr = New-Object 'Collections.ArrayList'
+            Set-DictValue $hooksObj 'Stop' $stopArr
+        }
+        $managedIdx = -1
+        for ($i = 0; $i -lt $stopArr.Count; $i++) {
+            $group = $stopArr[$i]
+            if ($null -ne $ExistingRecord -and (Test-GroupMatchesManagedKey $group ([string]$ExistingRecord.managedKey))) {
+                if ($managedIdx -ge 0) { throw "Duplicate managed hook entries in $($Item.path)" }
+                $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $group)))
+                if ($actualHash -cne [string]$ExistingRecord.managedEntryHash) {
+                    throw "Managed hook drifted: $($Item.path)"
+                }
+                $managedIdx = $i
+            } elseif (Test-GroupContainsStopHook $group) {
+                throw "Conflicting unmanaged stop-hook.ps1 entry in $($Item.path)"
+            }
+        }
+        if ($null -ne $ExistingRecord) {
+            if ($managedIdx -lt 0) { throw "Managed hook missing: $($Item.path)" }
+            $stopArr[$managedIdx] = ConvertTo-MutableJson $Item.managedEntry
+        } else {
+            $null = $stopArr.Add((ConvertTo-MutableJson $Item.managedEntry))
+        }
+    } else {
+        throw "Unsupported hook format: $($Item.hookFormat)"
+    }
+    return [pscustomobject]@{
+        Bytes = (Format-HookJsonBytes $root $bom)
+        HookFormat = [string]$Item.hookFormat
+        ManagedKey = [string]$Item.managedKey
+        ManagedEntryHash = [string]$Item.managedEntryHash
+    }
+}
+
+function Test-HookJsonEntry([string]$Path, [object]$Record) {
+    $parsedInfo = Read-JsonObject $Path
+    $root = $parsedInfo.Object
+    if ([string]$Record.hookFormat -ceq 'agy') {
+        $key = [string]$Record.managedKey
+        $entryObj = Get-DictEntry $root $key
+        if (-not $entryObj.Found) { throw "Managed hook missing: $($Record.path)" }
+        $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $entryObj.Value)))
+        if ($actualHash -cne [string]$Record.managedEntryHash) {
+            throw "Managed hook drifted: $($Record.path)"
+        }
+        return
+    }
+    if ([string]$Record.hookFormat -ceq 'codex') {
+        $hooksEntry = Get-DictEntry $root 'hooks'
+        if (-not $hooksEntry.Found -or -not (Test-IsJsonObject $hooksEntry.Value)) {
+            throw "Managed hook drifted (missing hooks object): $($Record.path)"
+        }
+        $stopEntry = Get-DictEntry $hooksEntry.Value 'Stop'
+        if (-not $stopEntry.Found -or -not (Test-IsJsonArray $stopEntry.Value)) {
+            throw "Managed hook drifted (missing hooks.Stop array): $($Record.path)"
+        }
+        $found = 0
+        foreach ($group in $stopEntry.Value) {
+            if (Test-GroupMatchesManagedKey $group ([string]$Record.managedKey)) {
+                $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $group)))
+                if ($actualHash -cne [string]$Record.managedEntryHash) {
+                    throw "Managed hook drifted: $($Record.path)"
+                }
+                $found++
+            }
+        }
+        if ($found -ne 1) { throw "Managed hook missing or duplicated ($found): $($Record.path)" }
+        return
+    }
+    throw "Unsupported hook format: $($Record.hookFormat)"
+}
+
+function Remove-HookJsonEntry([string]$Path, [object]$Record) {
+    $parsedInfo = Read-JsonObject $Path
+    $root = $parsedInfo.Object
+    if ([string]$Record.hookFormat -ceq 'agy') {
+        $key = [string]$Record.managedKey
+        $entryObj = Get-DictEntry $root $key
+        if (-not $entryObj.Found) { throw "Managed hook missing: $($Record.path)" }
+        $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $entryObj.Value)))
+        if ($actualHash -cne [string]$Record.managedEntryHash) {
+            throw "Managed hook drifted: $($Record.path)"
+        }
+        Remove-DictKey $root $key
+        if ((Get-DictCount $root) -eq 0) { return $null }
+        return (Format-HookJsonBytes $root $parsedInfo.Bom)
+    }
+    if ([string]$Record.hookFormat -ceq 'codex') {
+        $hooksEntry = Get-DictEntry $root 'hooks'
+        if (-not $hooksEntry.Found -or -not (Test-IsJsonObject $hooksEntry.Value)) {
+            throw "Managed hook drifted (missing hooks object): $($Record.path)"
+        }
+        $hooksObj = $hooksEntry.Value
+        $stopEntry = Get-DictEntry $hooksObj 'Stop'
+        if (-not $stopEntry.Found -or -not (Test-IsJsonArray $stopEntry.Value)) {
+            throw "Managed hook drifted (missing hooks.Stop array): $($Record.path)"
+        }
+        $stopArr = $stopEntry.Value
+        $keep = New-Object 'Collections.ArrayList'
+        $removed = 0
+        foreach ($group in $stopArr) {
+            if (Test-GroupMatchesManagedKey $group ([string]$Record.managedKey)) {
+                $actualHash = Get-Hash ($utf8.GetBytes((ConvertTo-CanonicalJson $group)))
+                if ($actualHash -cne [string]$Record.managedEntryHash) {
+                    throw "Managed hook drifted: $($Record.path)"
+                }
+                $removed++
+            } else {
+                $null = $keep.Add($group)
+            }
+        }
+        if ($removed -ne 1) { throw "Managed hook missing or duplicated ($removed): $($Record.path)" }
+        if ($keep.Count -eq 0) {
+            Remove-DictKey $hooksObj 'Stop'
+        } else {
+            Set-DictValue $hooksObj 'Stop' $keep
+        }
+        if ((Get-DictCount $hooksObj) -eq 0) {
+            Remove-DictKey $root 'hooks'
+        }
+        if ((Get-DictCount $root) -eq 0) { return $null }
+        return (Format-HookJsonBytes $root $parsedInfo.Bom)
+    }
+    throw "Unsupported hook format: $($Record.hookFormat)"
+}
+
+function Get-BasePlan([switch]$LegacyV2NoStopHook) {
     $payload = Join-Path $packageRoot 'payload'
     if (-not (Test-Path -LiteralPath $payload -PathType Container)) { throw 'Payload missing' }
     Assert-NoReparse $payload -AllowSourceCloud
     $items = New-Object 'Collections.Generic.List[object]'
     if ($script:resolvedProfile -eq 'v2') {
         $v2Root = Join-Path $payload 'docs/ai-collaboration/v2'
-        $files = @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
+        $files = if ($LegacyV2NoStopHook) {
+            @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
+        } else {
+            @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')
+        }
         foreach ($relative in $files) {
             $source = Join-Path $v2Root $relative
             Assert-NoReparse $source -AllowSourceCloud
@@ -180,14 +683,20 @@ function Get-BasePlan {
     return $items.ToArray()
 }
 
-function Get-Plan([string]$SelectedTarget) {
+function Get-Plan([string]$SelectedTarget, [string[]]$StopHooks = @(), [switch]$LegacyV2NoStopHook) {
     if ($script:resolvedProfile -eq 'lite' -and $SelectedTarget -ne 'none') { throw 'Lite supports SkillTarget none only; use explicit RULES.md reading' }
     if ($SelectedTarget -ne 'none' -and -not $targets.ContainsKey($SelectedTarget)) { throw 'Invalid Skill target' }
+    if ($script:resolvedProfile -ne 'v2' -and @($StopHooks).Count -gt 0) { throw 'StopHookTarget is supported for WorkflowProfile v2 only' }
     $items = New-Object 'Collections.Generic.List[object]'
-    foreach ($item in @(Get-BasePlan)) {
+    foreach ($item in @(Get-BasePlan -LegacyV2NoStopHook:$LegacyV2NoStopHook)) {
         $items.Add($item)
         $copyPath = Get-SkillCopyPath ([string]$item.path) $SelectedTarget
         if ($null -ne $copyPath) { $items.Add([pscustomobject]@{ path = $copyPath; kind = 'file'; source = $item.source }) }
+    }
+    if ($script:resolvedProfile -eq 'v2' -and @($StopHooks).Count -gt 0) {
+        foreach ($hookName in @($StopHooks)) {
+            $items.Add((Get-StopHookSpec $hookName))
+        }
     }
     return $items.ToArray()
 }
@@ -212,6 +721,11 @@ function Write-InstallDiscoveryGuidance([string]$SelectedTarget) {
             $discoveryRelative = ($targets[$SelectedTarget] + '/skills') -replace '/', '\'
             $discoveryFull = [IO.Path]::GetFullPath((Join-Path $ProjectRoot $discoveryRelative))
             Write-Information ("Package-managed discovery copies: " + $discoveryFull) -InformationAction Continue
+        }
+        $hookLabel = if (@($script:resolvedStopHookTargets).Count -gt 0) { ($script:resolvedStopHookTargets -join ',') } else { 'none' }
+        Write-Information ("StopHookTarget: " + $hookLabel) -InformationAction Continue
+        if (@($script:resolvedStopHookTargets).Count -gt 0) {
+            Write-Information 'Host trust (Codex TUI, Grok --trust / /hooks-trust, Agy runtime) and live hook loading must be confirmed in a real host session.' -InformationAction Continue
         }
         Write-Information 'File placement does not prove host discovery or loading; confirm in an actual host session.' -InformationAction Continue
         return
@@ -360,28 +874,65 @@ function Get-LayoutMap([object[]]$Items) {
     return $map
 }
 
+function Test-V2PlanMatch([object]$State, [string]$SelectedTarget, [string[]]$StateHooks, [object[]]$Plan) {
+    $expected = @{}; foreach ($item in $Plan) { $expected[$item.path] = $item }
+    $entries = @(Get-StateValue $State 'deploymentSet' @())
+    $seen = @{}
+    foreach ($entry in $entries) {
+        $path = [string](Get-StateValue $entry 'path' '')
+        if (-not $expected.ContainsKey($path) -or $seen.ContainsKey($path)) { return $false }
+        $item = $expected[$path]
+        $source = if ($null -eq $item.source) { '-' } else { $item.source.Substring($packageRoot.Length + 1).Replace('\','/') }
+        $size = [string](Get-StateValue $entry 'bytes' '')
+        if ($path -cne $item.path -or [string](Get-StateValue $entry 'source' '') -cne $source -or [string](Get-StateValue $entry 'kind' '') -cne $item.kind -or
+            [string](Get-StateValue $entry 'sha256' '') -cnotmatch '^[a-f0-9]{64}$' -or $size -notmatch '^(0|[1-9][0-9]{0,14})$') { return $false }
+        $seen[$path] = $true
+    }
+    if ($seen.Count -ne $expected.Count) { return $false }
+    if ((Get-ProfileFingerprint $State.packageVersion $script:resolvedProfile $SelectedTarget $entries $StateHooks) -cne [string](Get-StateValue $State 'deploymentFingerprint' '')) {
+        return $false
+    }
+    return $true
+}
+
 # The layout a manifest claims is verified here, never inferred from the manifest's own records.
 # v1 needs the trusted original registry; v2 binds its fixed profile and deployment set.
 function Get-InstalledLayout([object]$State) {
     $selectedTarget = [string](Get-StateValue $State 'skillTarget' 'none')
     if ($selectedTarget -ne 'none' -and -not $targets.ContainsKey($selectedTarget)) { throw 'Invalid Skill target' }
     if ($State.version -eq 2) {
-        $plan = @(Get-Plan $selectedTarget)
-        $expected = @{}; foreach ($item in $plan) { $expected[$item.path] = $item }
-        $entries = @(Get-StateValue $State 'deploymentSet' @())
-        $seen = @{}
-        foreach ($entry in $entries) {
-            $path = [string](Get-StateValue $entry 'path' '')
-            if (-not $expected.ContainsKey($path) -or $seen.ContainsKey($path)) { throw 'Invalid v2 deployment set path' }
-            $item = $expected[$path]
-            $source = if ($null -eq $item.source) { '-' } else { $item.source.Substring($packageRoot.Length + 1).Replace('\','/') }
-            $size = [string](Get-StateValue $entry 'bytes' '')
-            if ($path -cne $item.path -or [string](Get-StateValue $entry 'source' '') -cne $source -or [string](Get-StateValue $entry 'kind' '') -cne $item.kind -or
-                [string](Get-StateValue $entry 'sha256' '') -cnotmatch '^[a-f0-9]{64}$' -or $size -notmatch '^(0|[1-9][0-9]{0,14})$') { throw 'Invalid v2 deployment set record' }
-            $seen[$path] = $true
+        $rawHooksProp = $State.PSObject.Properties['stopHookTargets']
+        $stateHooks = @()
+        if ($null -ne $rawHooksProp -and $null -ne $rawHooksProp.Value) {
+            if ($rawHooksProp.Value -is [string] -or -not ($rawHooksProp.Value -is [System.Array] -or $rawHooksProp.Value -is [Collections.IList])) {
+                throw 'Invalid v2 stopHookTargets metadata'
+            }
+            $seenHooks = @{}
+            $hookList = New-Object 'Collections.Generic.List[string]'
+            foreach ($h in @($rawHooksProp.Value)) {
+                $hs = [string]$h
+                if ($hs -cnotin @('agy', 'codex', 'grok') -or $seenHooks.ContainsKey($hs)) {
+                    throw 'Invalid v2 stopHookTargets entry'
+                }
+                $seenHooks[$hs] = $true
+                $hookList.Add($hs)
+            }
+            $stateHooks = $hookList.ToArray()
+            if ($script:resolvedProfile -cne 'v2' -and $stateHooks.Count -gt 0) {
+                throw 'StopHookTarget is supported for WorkflowProfile v2 only'
+            }
         }
-        if ($seen.Count -ne $expected.Count -or (Get-ProfileFingerprint $State.packageVersion $script:resolvedProfile $selectedTarget $entries) -cne [string](Get-StateValue $State 'deploymentFingerprint' '')) { throw 'Invalid v2 deployment fingerprint or layout' }
-        return [pscustomobject]@{Kind='current';Version=$State.packageVersion;Entry=$null;Base=$plan;Map=(Get-LayoutMap $plan)}
+        $plan = @(Get-Plan $selectedTarget $stateHooks)
+        if (Test-V2PlanMatch $State $selectedTarget $stateHooks $plan) {
+            return [pscustomobject]@{Kind='current';Version=$State.packageVersion;Entry=$null;Base=$plan;Map=(Get-LayoutMap $plan)}
+        }
+        if ($script:resolvedProfile -ceq 'v2' -and $stateHooks.Count -eq 0) {
+            $priorPlan = @(Get-Plan $selectedTarget @() -LegacyV2NoStopHook)
+            if (Test-V2PlanMatch $State $selectedTarget @() $priorPlan) {
+                return [pscustomobject]@{Kind='prior-v2';Version=$State.packageVersion;Entry=$null;Base=$priorPlan;Map=(Get-LayoutMap $priorPlan)}
+            }
+        }
+        throw 'Invalid v2 deployment fingerprint or layout'
     }
     $claimed = Get-StateValue $State 'packageVersion'
     if ($null -ne $claimed -and -not [string]::IsNullOrWhiteSpace([string]$claimed)) {
@@ -421,7 +972,8 @@ function Assert-NoFileAncestor([string]$Path) {
 # transition, the common files, the added paths and the retired paths before any write.
 function Get-UpgradePlan([object]$State) {
     $selectedTarget = [string](Get-StateValue $State 'skillTarget' 'none')
-    $candidatePlan = @(Get-Plan $selectedTarget)
+    $stateHooks = @(Get-StateStopHookTargets $State)
+    $candidatePlan = @(Get-Plan $selectedTarget $stateHooks)
     $candidateByPath = @{}
     foreach ($item in $candidatePlan) { $candidateByPath[[string]$item.path] = $item }
     $layout = $script:installedLayout
@@ -477,7 +1029,7 @@ function Get-UpgradePlan([object]$State) {
             throw 'Existing installation layout is not supported by this package; use original package for migration'
         }
         if ([string]$record.kind -eq 'file') {
-            $source = [IO.File]::ReadAllBytes($item.source)
+            $source = Get-PlanItemBytes $item
             $sourceHash = Get-Hash $source
             if ([string](Get-StateValue $record 'adoption' '') -eq 'project-document') {
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Project document missing: $relative" }
@@ -495,6 +1047,15 @@ function Get-UpgradePlan([object]$State) {
             foreach ($n in @('adoption','legacyProfile')) { $v = Get-StateValue $record $n $null; if ($null -ne $v) { $next | Add-Member -MemberType NoteProperty -Name $n -Value $v } }
             $records.Add($next)
         }
+        elseif ([string]$record.kind -eq 'hook-json') {
+            $merged = Merge-HookJson $path $item $record
+            $planned[$relative] = $merged.Bytes
+            $next = New-ManifestRecord $relative 'hook-json' (Get-Hash $merged.Bytes) ([bool]$record.preexisting) ([string]$record.beforeHash) ([string]$record.backup) $null
+            $next | Add-Member -MemberType NoteProperty -Name hookFormat -Value $merged.HookFormat
+            $next | Add-Member -MemberType NoteProperty -Name managedKey -Value $merged.ManagedKey
+            $next | Add-Member -MemberType NoteProperty -Name managedEntryHash -Value $merged.ManagedEntryHash
+            $records.Add($next)
+        }
         else {
             $replacement = Get-ManagedReplacement $record $path $mode
             $planned[$relative] = $replacement.Bytes
@@ -507,7 +1068,7 @@ function Get-UpgradePlan([object]$State) {
         if ([string]$item.kind -ne 'file') { throw "Added managed block is not supported: $relative" }
         $path = Resolve-ProjectFile $relative
         Assert-NoFileAncestor $path
-        $source = [IO.File]::ReadAllBytes($item.source)
+        $source = Get-PlanItemBytes $item
         $sourceHash = Get-Hash $source
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             $existing = [IO.File]::ReadAllBytes($path)
@@ -572,11 +1133,21 @@ function Get-LegacyDeploymentFingerprint([object]$Snapshot) {
     return Get-Hash ($utf8.GetBytes(($lines -join [Environment]::NewLine)))
 }
 
-function Get-DeploymentSet([object]$Snapshot, [string]$SelectedTarget) {
+function Get-DeploymentSet([object]$Snapshot, [string]$SelectedTarget, [string[]]$StopHooks = @()) {
     $sourceEntries = @{}; foreach ($entry in $Snapshot.files) { $sourceEntries[[string]$entry.path] = $entry }
-    foreach ($item in @(Get-Plan $SelectedTarget)) {
+    foreach ($item in @(Get-Plan $SelectedTarget $StopHooks)) {
         $source = if ($null -eq $item.source) { '-' } else { $item.source.Substring($packageRoot.Length + 1).Replace('\','/') }
-        if ($source -eq '-') { $hash = Get-Hash ([byte[]]@()); $size = 0 }
+        if ($source -eq '-') {
+            if ($item.kind -eq 'file' -and $null -ne $item.PSObject.Properties['contentBytes'] -and $null -ne $item.contentBytes) {
+                $hash = Get-Hash ([byte[]]$item.contentBytes)
+                $size = [int64]([byte[]]$item.contentBytes).Length
+            } elseif ($item.kind -eq 'hook-json') {
+                $hash = [string]$item.managedEntryHash
+                $size = [int64]([byte[]]$item.managedEntryBytes).Length
+            } else {
+                $hash = Get-Hash ([byte[]]@()); $size = 0
+            }
+        }
         else {
             if (-not $sourceEntries.ContainsKey($source)) { throw "Deployment source missing from inventory: $source" }
             $hash = [string]$sourceEntries[$source].sha256; $size = [int64]$sourceEntries[$source].bytes
@@ -585,9 +1156,17 @@ function Get-DeploymentSet([object]$Snapshot, [string]$SelectedTarget) {
     }
 }
 
-function Get-ProfileFingerprint([string]$Version, [string]$Profile, [string]$SelectedTarget, [object[]]$Entries) {
+function Get-ProfileFingerprint([string]$Version, [string]$Profile, [string]$SelectedTarget, [object[]]$Entries, [string[]]$StopHooks = @()) {
     $lines = New-Object 'Collections.Generic.List[string]'
-    foreach ($header in @('deployment-v2',('packageVersion='+$Version),('workflowProfile='+$Profile),('skillTarget='+$SelectedTarget))) { $lines.Add($header) }
+    $headers = New-Object 'Collections.Generic.List[string]'
+    $headers.Add('deployment-v2')
+    $headers.Add('packageVersion=' + $Version)
+    $headers.Add('workflowProfile=' + $Profile)
+    $headers.Add('skillTarget=' + $SelectedTarget)
+    if (@($StopHooks).Count -gt 0) {
+        $headers.Add('stopHookTargets=' + ($StopHooks -join ','))
+    }
+    foreach ($header in $headers) { $lines.Add($header) }
     $paths = [string[]]@($Entries | ForEach-Object { [string]$_.path }); [Array]::Sort($paths,[StringComparer]::Ordinal)
     foreach ($path in $paths) {
         $entry = @($Entries | Where-Object { [string]$_.path -ceq $path })[0]
@@ -597,7 +1176,7 @@ function Get-ProfileFingerprint([string]$Version, [string]$Profile, [string]$Sel
 }
 
 function Get-DeploymentFingerprint([object]$Snapshot) {
-    return Get-ProfileFingerprint $Snapshot.packageVersion $script:resolvedProfile $SkillTarget @(Get-DeploymentSet $Snapshot $SkillTarget)
+    return Get-ProfileFingerprint $Snapshot.packageVersion $script:resolvedProfile $SkillTarget @(Get-DeploymentSet $Snapshot $SkillTarget $script:resolvedStopHookTargets) $script:resolvedStopHookTargets
 }
 
 function Get-VersionParts([string]$Version) {
@@ -667,6 +1246,17 @@ function Read-State {
             if ([string]$adoption -eq 'legacy-entry' -and [string]$record.kind -ne 'agents') { throw 'Legacy entry adoption kind is invalid' }
             if ([string]$adoption -in @('canonical-legacy','project-document') -and [string]$record.kind -ne 'file') { throw 'File adoption kind is invalid' }
         }
+        if ($record.kind -eq 'hook-json') {
+            $hookFormat = [string](Get-StateValue $record 'hookFormat' '')
+            $managedKey = [string](Get-StateValue $record 'managedKey' '')
+            $managedEntryHash = [string](Get-StateValue $record 'managedEntryHash' '')
+            if ($state.version -ne 2 -or $script:resolvedProfile -cne 'v2' -or
+                $hookFormat -cnotin @('codex', 'agy') -or [string]::IsNullOrWhiteSpace($managedKey) -or
+                $managedEntryHash -cnotmatch '^[a-f0-9]{64}$') {
+                throw 'Invalid hook-json ownership record'
+            }
+            continue
+        }
         if ($record.kind -ne 'file') {
             if ([string]::IsNullOrEmpty($record.insertion) -or $record.insertion.IndexOf($begin) -lt 0 -or
                 $record.insertion.IndexOf($end) -lt 0) { throw 'Invalid managed block record' }
@@ -713,7 +1303,10 @@ function Assert-Installed($State, [switch]$AllowMissingNew) {
             throw "Installed file missing: $($record.path)"
         }
         if ($record.kind -eq 'project-document') { continue }
-        if ($record.kind -eq 'file') {
+        if ($record.kind -eq 'hook-json') {
+            Test-HookJsonEntry $path $record
+        }
+        elseif ($record.kind -eq 'file') {
             if ([string](Get-StateValue $record 'adoption' '') -eq 'project-document') {
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Project document missing: $($record.path)" }
                 continue
@@ -775,6 +1368,7 @@ $separator = [IO.Path]::DirectorySeparatorChar
 if ($ProjectRoot -eq $packageRoot -or $ProjectRoot.StartsWith($packageRoot + $separator, [StringComparison]::OrdinalIgnoreCase) -or
     $packageRoot.StartsWith($ProjectRoot + $separator, [StringComparison]::OrdinalIgnoreCase)) { throw 'Project/package overlap is not allowed' }
 $state = Read-State
+$requestedStopHooks = @(Resolve-StopHookTargets $StopHookTarget)
 if ($null -eq $state -and $Action -eq 'Adopt' -and -not $PSBoundParameters.ContainsKey('WorkflowProfile')) { $script:resolvedProfile = 'full' }
 if ($null -eq $state -and $PSBoundParameters.ContainsKey('WorkflowProfile')) { $script:resolvedProfile = $WorkflowProfile }
 $reinstallInactive = $null -ne $state -and $state.phase -eq 'inactive' -and $Action -eq 'Install'
@@ -784,8 +1378,22 @@ if ($null -ne $state) {
     $installedTarget = [string](Get-StateValue $state 'skillTarget' 'none')
     if (-not $reinstallInactive -and $PSBoundParameters.ContainsKey('SkillTarget') -and $SkillTarget -cne $installedTarget) { throw 'Uninstall before changing the Skill target' }
     if (-not $reinstallInactive -or -not $PSBoundParameters.ContainsKey('SkillTarget')) { $SkillTarget = $installedTarget }
+    $installedStopHooks = @(Get-StateStopHookTargets $state)
+    if (-not $reinstallInactive -and $PSBoundParameters.ContainsKey('StopHookTarget') -and (($requestedStopHooks -join ',') -cne ($installedStopHooks -join ','))) {
+        throw 'Uninstall before changing StopHookTarget'
+    }
+    if (-not $reinstallInactive) {
+        $script:resolvedStopHookTargets = $installedStopHooks
+    } elseif ($PSBoundParameters.ContainsKey('StopHookTarget')) {
+        $script:resolvedStopHookTargets = $requestedStopHooks
+    } else {
+        $script:resolvedStopHookTargets = @()
+    }
+} else {
+    $script:resolvedStopHookTargets = $requestedStopHooks
 }
 if ($script:resolvedProfile -eq 'lite' -and $SkillTarget -ne 'none') { throw 'Lite supports SkillTarget none only; use explicit RULES.md reading' }
+if ($script:resolvedProfile -ne 'v2' -and @($script:resolvedStopHookTargets).Count -gt 0) { throw 'StopHookTarget is supported for WorkflowProfile v2 only' }
 if ($Action -eq 'Adopt' -and $script:resolvedProfile -eq 'lite') { throw 'Private Lite adoption is unsupported; preserve its inputs and coordinate entries before a clean install' }
 if ($Action -eq 'Adopt' -and $script:resolvedProfile -eq 'v2') { throw 'Private v2 adoption is unsupported; preserve its inputs and coordinate entries before a clean install' }
 if ($Preview -and $Action -ne 'Adopt') { throw 'Preview is supported only for Adopt; no files written' }
@@ -855,7 +1463,11 @@ if ($Action -eq 'Status') {
         $version = if ($null -eq $versionValue) { 'unknown' } else { [string]$versionValue }
         $modeValue = Get-StateValue $state 'workflowMode'
         $mode = if ($null -eq $modeValue) { 'default (legacy)' } else { [string]$modeValue }
-        Write-Output "Installed (managed files checked); packageVersion=$version; workflowMode=$mode; Skill target=$([string](Get-StateValue $state 'skillTarget' 'none'))"
+        $hookSuffix = if ($script:resolvedProfile -ceq 'v2') {
+            $sh = @(Get-StateStopHookTargets $state)
+            '; StopHookTarget=' + $(if ($sh.Count -gt 0) { $sh -join ',' } else { 'none' })
+        } else { '' }
+        Write-Output "Installed (managed files checked); packageVersion=$version; workflowMode=$mode; Skill target=$([string](Get-StateValue $state 'skillTarget' 'none'))$hookSuffix"
     }
     return
 }
@@ -885,7 +1497,7 @@ if ($Action -eq 'Install') {
         $entryPath = Resolve-ProjectFile 'AGENTS.md'
         if ($null -eq $state -and (Test-Path -LiteralPath $entryPath -PathType Leaf) -and (Read-Text $entryPath) -match '(?i)docs/engrelay/RULES\.md|docs/engrelay\.config\.md|\.ai/relay/|EngRelay v2') { throw 'Unmanaged v2 entry: preserve and coordinate project-owned instructions before installing' }
     }
-    foreach ($item in Get-Plan $SkillTarget) {
+    foreach ($item in Get-Plan $SkillTarget $script:resolvedStopHookTargets) {
         $path = Resolve-ProjectFile $item.path
         Assert-NoFileAncestor $path
         $existed = Test-Path -LiteralPath $path -PathType Leaf
@@ -898,8 +1510,19 @@ if ($Action -eq 'Install') {
             $records.Add([pscustomobject]@{path=$item.path;kind='project-document';hash=(Get-Hash $after);preexisting=[bool]$existed})
             continue
         }
+        if ($item.kind -eq 'hook-json') {
+            $merged = Merge-HookJson $path $item $null
+            $plannedBytes[$item.path] = $merged.Bytes
+            $rec = [pscustomobject]@{
+                path = $item.path; kind = 'hook-json'; hash = (Get-Hash $merged.Bytes); preexisting = [bool]$existed
+                beforeHash = (Get-Hash $before); backup = [Convert]::ToBase64String($before); insertion = $null
+                hookFormat = $merged.HookFormat; managedKey = $merged.ManagedKey; managedEntryHash = $merged.ManagedEntryHash
+            }
+            $records.Add($rec)
+            continue
+        }
         if ($item.kind -eq 'file') {
-            [byte[]]$after = [IO.File]::ReadAllBytes($item.source)
+            [byte[]]$after = Get-PlanItemBytes $item
             if ($existed -and (Get-Hash $before) -ne (Get-Hash $after)) { throw "Refusing differing existing file: $($item.path)" }
         }
         else {
@@ -924,10 +1547,13 @@ if ($Action -eq 'Install') {
         $history = Join-Path $stateRoot ('manifest-inactive-' + [guid]::NewGuid().ToString('N') + '.json')
         Write-Bytes $history ([IO.File]::ReadAllBytes($manifestPath))
     }
-    $state = [pscustomobject]@{ version = 2; workflowProfile = $script:resolvedProfile; deploymentSet = @(Get-DeploymentSet $snapshot $SkillTarget); projectRoot = $ProjectRoot; packageVersion = $packageVersion
+    $state = [pscustomobject]@{ version = 2; workflowProfile = $script:resolvedProfile; deploymentSet = @(Get-DeploymentSet $snapshot $SkillTarget $script:resolvedStopHookTargets); projectRoot = $ProjectRoot; packageVersion = $packageVersion
         packageSource = $packageRoot; snapshotFingerprint = $snapshotFingerprint
         deploymentFingerprint = $deploymentFingerprint; workflowMode = $WorkflowMode
         skillTarget = $SkillTarget; phase = 'installing'; files = $records.ToArray() }
+    if ($script:resolvedProfile -ceq 'v2') {
+        $state | Add-Member -MemberType NoteProperty -Name stopHookTargets -Value ([string[]]@($script:resolvedStopHookTargets))
+    }
     Save-State $state
     foreach ($record in $state.files) {
         if ($record.kind -eq 'project-document' -and $record.preexisting) { continue }
@@ -1081,7 +1707,10 @@ if ($Action -eq 'Upgrade') {
     Set-StateValue $state 'packageVersion' $packageVersion
     Set-StateValue $state 'version' 2
     Set-StateValue $state 'workflowProfile' $script:resolvedProfile
-    Set-StateValue $state 'deploymentSet' @(Get-DeploymentSet $snapshot $SkillTarget)
+    Set-StateValue $state 'deploymentSet' @(Get-DeploymentSet $snapshot $SkillTarget $script:resolvedStopHookTargets)
+    if ($script:resolvedProfile -ceq 'v2') {
+        Set-StateValue $state 'stopHookTargets' ([string[]]@($script:resolvedStopHookTargets))
+    }
     Set-StateValue $state 'packageSource' $packageRoot
     Set-StateValue $state 'snapshotFingerprint' $snapshotFingerprint
     Set-StateValue $state 'deploymentFingerprint' $deploymentFingerprint
@@ -1099,6 +1728,19 @@ Save-State $state
 foreach ($record in $state.files) {
     $path = Resolve-ProjectFile $record.path
     if ($record.kind -eq 'project-document') { continue }
+    if ($record.kind -eq 'hook-json') {
+        $remainingBytes = Remove-HookJsonEntry $path $record
+        if ($null -eq $remainingBytes) {
+            if (-not $record.preexisting -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                Remove-Item -LiteralPath $path -Force
+            } elseif ($record.preexisting) {
+                Write-Bytes $path ($utf8.GetBytes("{}`n"))
+            }
+        } else {
+            Write-Bytes $path $remainingBytes
+        }
+        continue
+    }
     if ($record.kind -eq 'file') {
         if ([string](Get-StateValue $record 'adoption' '') -eq 'project-document') { continue }
         if ([string](Get-StateValue $record 'adoption' '') -eq 'canonical-legacy') {
@@ -1137,12 +1779,24 @@ if ($script:resolvedProfile -in @('lite', 'v2')) {
     $profileRoot = Join-Path $ProjectRoot $profileRootName
     $profileDirectories = @{}
     foreach ($record in $state.files) {
-        if ($record.kind -ne 'file' -or $record.preexisting) { continue }
-        $isProfileSubdir = $record.path.StartsWith($profileRootName + '/', [StringComparison]::Ordinal)
-        $isV2SkillSubdir = $script:resolvedProfile -eq 'v2' -and $state.skillTarget -cne 'none' -and
+        if ($record.preexisting) { continue }
+        if ($record.kind -notin @('file', 'hook-json')) { continue }
+        $isProfileSubdir = $record.kind -eq 'file' -and $record.path.StartsWith($profileRootName + '/', [StringComparison]::Ordinal)
+        $isV2SkillSubdir = $script:resolvedProfile -eq 'v2' -and $record.kind -eq 'file' -and $state.skillTarget -cne 'none' -and
             $record.path -ceq ($targets[[string]$state.skillTarget] + '/skills/engrelay/SKILL.md')
-        if (-not $isProfileSubdir -and -not $isV2SkillSubdir) { continue }
-        $stopRoot = if ($isProfileSubdir) { $profileRoot } else { Join-Path $ProjectRoot ($targets[[string]$state.skillTarget] + '/skills/engrelay') }
+        $isV2HookSubdir = $script:resolvedProfile -eq 'v2' -and ($record.path -in @('.codex/hooks.json', '.agents/hooks.json', '.grok/hooks/engrelay-stop.json'))
+        if (-not $isProfileSubdir -and -not $isV2SkillSubdir -and -not $isV2HookSubdir) { continue }
+        $stopRoot = if ($isProfileSubdir) {
+            $profileRoot
+        } elseif ($isV2SkillSubdir) {
+            Join-Path $ProjectRoot ($targets[[string]$state.skillTarget] + '/skills/engrelay')
+        } elseif ($record.path -ceq '.grok/hooks/engrelay-stop.json') {
+            Join-Path $ProjectRoot '.grok'
+        } elseif ($record.path -ceq '.codex/hooks.json') {
+            Join-Path $ProjectRoot '.codex'
+        } else {
+            Join-Path $ProjectRoot '.agents'
+        }
         $parent = Split-Path -Parent (Resolve-ProjectFile $record.path)
         while ($parent -eq $stopRoot -or $parent.StartsWith($stopRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
             $profileDirectories[$parent] = $true

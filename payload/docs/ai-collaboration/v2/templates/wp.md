@@ -13,7 +13,7 @@
 ## Checkpoint (optional, <= 15 lines; explicit user pause or a recorded host hard-limit signal only)
 
 - **At**: `<YYYY-MM-DD, platform/model>`
-- **Trigger**: `<explicit user pause, or the host hard-limit/termination signal quoted; never a subjective context/quota guess>`
+- **Trigger**: `user_pause[: <note>]` | `host_hard_limit: <verbatim signal or error summary>` (never a subjective context/quota guess)
 - **Done**: `<verified sub-steps>`
 - **Remaining**: `<exact remaining work>`
 - **Traps / Next**: `<environment notes + exact starting point for resumed do>`

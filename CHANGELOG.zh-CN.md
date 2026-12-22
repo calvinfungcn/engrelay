@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md)
 
+## 未发布
+
+- 收紧 v2 零改动早退回环，并要求将无法恢复的本地工具或执行策略阻塞明确报告为可操作的 Wait。
+- 新增面向 Codex CLI、Agy 和 Grok CLI 的可选 PowerShell Stop Hook，校验结构化 `Trigger:`，并纳入受保护的安装、升级、卸载归属与只读 Hook 体检。
+- 此次仅更新源码，尚未发行。合成检查不证明真实宿主加载或普遍模型遵循。
+
 ## 2.5.0 — 2026-12-18
 
 - EngRelay v2 审查后收口（`streamline-post-review-closeout`）：

@@ -16,6 +16,86 @@ function Safe-Path([string]$Base,[string]$Relative) {
     return $full
 }
 function Read-Text([string]$Path) { return $utf8.GetString([IO.File]::ReadAllBytes($Path)).TrimStart([char]0xfeff) }
+function Get-HashBytes([byte[]]$Bytes) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+function ConvertTo-CanonicalJson([object]$Value) {
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
+    if ($Value -is [string]) { return ([string](ConvertTo-Json -InputObject $Value -Compress)) }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] -or $Value -is [single] -or $Value -is [int16] -or $Value -is [byte]) {
+        return [Convert]::ToString($Value,[Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [System.Array] -or $Value -is [Collections.IList]) {
+        $items=New-Object 'Collections.Generic.List[string]'
+        foreach ($el in $Value) { $items.Add((ConvertTo-CanonicalJson $el)) }
+        return '['+($items -join ',')+']'
+    }
+    if ($Value -is [Collections.IDictionary]) {
+        $enum=[Collections.IDictionary].GetMethod('GetEnumerator').Invoke($Value,$null)
+        $byKey=@{}; $keyList=New-Object 'Collections.Generic.List[string]'
+        while ($enum.MoveNext()) { $ek=[string]$enum.Key; $byKey[$ek]=$enum.Value; $keyList.Add($ek) }
+        $keys=[string[]]$keyList.ToArray(); [Array]::Sort($keys,[StringComparer]::Ordinal)
+        $itemProp=[Collections.IDictionary].GetProperty('Item')
+        $pairs=New-Object 'Collections.Generic.List[string]'
+        foreach ($k in $keys) {
+            $ev=$itemProp.GetValue($byKey,@([object]$k))
+            $pairs.Add(([string](ConvertTo-Json -InputObject $k -Compress))+':'+(ConvertTo-CanonicalJson $ev))
+        }
+        return '{'+($pairs -join ',')+'}'
+    }
+    if ($Value -is [pscustomobject]) {
+        $props=[string[]]@($Value.PSObject.Properties | ForEach-Object { [string]$_.Name }); [Array]::Sort($props,[StringComparer]::Ordinal)
+        $pairs=New-Object 'Collections.Generic.List[string]'
+        foreach ($p in $props) { $pairs.Add(([string](ConvertTo-Json -InputObject $p -Compress))+':'+(ConvertTo-CanonicalJson $Value.PSObject.Properties[$p].Value)) }
+        return '{'+($pairs -join ',')+'}'
+    }
+    return ([string](ConvertTo-Json -InputObject ([string]$Value) -Compress))
+}
+function Test-IsJsonObject([object]$Value) { return ($null -ne $Value -and -not ($Value -is [string]) -and -not ($Value -is [System.Array] -or $Value -is [Collections.IList]) -and ($Value -is [Collections.IDictionary] -or $Value -is [pscustomobject])) }
+function Test-IsJsonArray([object]$Value) { return ($null -ne $Value -and -not ($Value -is [string]) -and ($Value -is [System.Array] -or $Value -is [Collections.IList])) }
+function Test-HookJsonRecord([string]$Path,[object]$Record) {
+    $raw=Read-Text $Path
+    if ([string]::IsNullOrWhiteSpace($raw)) { throw "Corrupted hook JSON (empty file): $($Record.path)" }
+    try { $doc=$raw | ConvertFrom-Json } catch { throw "Corrupted hook JSON: $($Record.path)" }
+    if (-not (Test-IsJsonObject $doc)) { throw "Hook JSON root must be an object: $($Record.path)" }
+    $fmt=[string]$Record.hookFormat
+    $key=[string]$Record.managedKey
+    $expectedHash=[string]$Record.managedEntryHash
+    if ($fmt -ceq 'agy') {
+        $entryProp=$doc.PSObject.Properties[$key]
+        if ($null -eq $entryProp -or $null -eq $entryProp.Value) { throw "Managed hook missing: $($Record.path)" }
+        $actualHash=Get-HashBytes ($utf8.GetBytes((ConvertTo-CanonicalJson $entryProp.Value)))
+        if ($actualHash -cne $expectedHash) { throw "Managed hook drifted: $($Record.path)" }
+        return
+    }
+    if ($fmt -ceq 'codex') {
+        $hooksProp=$doc.PSObject.Properties['hooks']
+        if ($null -eq $hooksProp -or -not (Test-IsJsonObject $hooksProp.Value)) { throw "Managed hook drifted (missing hooks object): $($Record.path)" }
+        $hooksObj=$hooksProp.Value
+        $stopProp=$hooksObj.PSObject.Properties['Stop']
+        if ($null -eq $stopProp -or -not (Test-IsJsonArray $stopProp.Value)) { throw "Managed hook drifted (missing hooks.Stop array): $($Record.path)" }
+        $found=0
+        foreach ($group in @($stopProp.Value)) {
+            if (-not (Test-IsJsonObject $group)) { continue }
+            $innerProp=$group.PSObject.Properties['hooks']
+            if ($null -eq $innerProp -or -not (Test-IsJsonArray $innerProp.Value) -or @($innerProp.Value).Count -ne 1) { continue }
+            $innerArr=@($innerProp.Value)
+            $cmdProp=$innerArr[0].PSObject.Properties['command']
+            $cmd=if ($null -ne $cmdProp) { [string]$cmdProp.Value } else { '' }
+            if ($cmd -ceq $key) {
+                $actualHash=Get-HashBytes ($utf8.GetBytes((ConvertTo-CanonicalJson $group)))
+                if ($actualHash -cne $expectedHash) { throw "Managed hook drifted: $($Record.path)" }
+                $found++
+            }
+        }
+        if ($found -ne 1) { throw "Managed hook missing or duplicated ($found): $($Record.path)" }
+        return
+    }
+    throw "Unsupported hook format: $fmt"
+}
 function Get-LineCount([string]$Path) {
     $text=Read-Text $Path
     if ([string]::IsNullOrEmpty($text)) { return 0 }
@@ -37,11 +117,28 @@ try {
     if ($state.phase -eq 'inactive') { Write-Output 'WorkflowProfile=v2; inactive; host loading=unknown; no files written.'; exit 0 }
     if ($state.phase -cne 'installed') { throw "Interrupted installation phase=$($state.phase); retain manifest backups and upgrade-files recovery material" }
     $expected=@{'AGENTS.md'='agents';'.gitignore'='gitignore';'docs/engrelay.config.md'='project-document'}
-    foreach ($file in @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')) {
+    foreach ($file in @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')) {
         $expected['docs/engrelay/'+$file]='file'
     }
     if ($state.skillTarget -cne 'none') {
         $expected[$targets[[string]$state.skillTarget]+'/skills/engrelay/SKILL.md']='file'
+    }
+    $stopHookTargets=@()
+    $rawHooksProp=$state.PSObject.Properties['stopHookTargets']
+    if ($null -ne $rawHooksProp -and $null -ne $rawHooksProp.Value) {
+        if ($rawHooksProp.Value -is [string] -or -not (Test-IsJsonArray $rawHooksProp.Value)) { throw 'Invalid v2 stopHookTargets metadata' }
+        $seenHooks=@{}
+        foreach ($h in @($rawHooksProp.Value)) {
+            $hs=[string]$h
+            if ($hs -cnotin @('agy','codex','grok') -or $seenHooks.ContainsKey($hs)) { throw 'Invalid v2 stopHookTargets entry' }
+            $seenHooks[$hs]=$true
+            $stopHookTargets+=$hs
+        }
+    }
+    foreach ($h in $stopHookTargets) {
+        if ($h -ceq 'codex') { $expected['.codex/hooks.json']='hook-json' }
+        elseif ($h -ceq 'agy') { $expected['.agents/hooks.json']='hook-json' }
+        elseif ($h -ceq 'grok') { $expected['.grok/hooks/engrelay-stop.json']='file' }
     }
     $seen=@{}
     foreach ($record in $state.files) {
@@ -57,7 +154,15 @@ try {
             try { $hash=([BitConverter]::ToString($sha.ComputeHash($backup))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
             if ($hash -cne $record.beforeHash) { throw 'Corrupt original backup' }
         }
-        if ($record.kind -eq 'file') {
+        if ($record.kind -eq 'hook-json') {
+            $fmtProp=$record.PSObject.Properties['hookFormat']; $keyProp=$record.PSObject.Properties['managedKey']; $hashProp=$record.PSObject.Properties['managedEntryHash']
+            if ($null -eq $fmtProp -or $null -eq $keyProp -or $null -eq $hashProp -or
+                [string]$fmtProp.Value -cnotin @('codex','agy') -or [string]::IsNullOrWhiteSpace([string]$keyProp.Value) -or
+                [string]$hashProp.Value -cnotmatch '^[a-f0-9]{64}$') {
+                throw "Invalid hook-json ownership record: $($record.path)"
+            }
+            Test-HookJsonRecord $path $record
+        } elseif ($record.kind -eq 'file') {
             if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $record.hash) { throw "Modified installed file: $($record.path)" }
         } else {
             $text=Read-Text $path
@@ -118,6 +223,41 @@ try {
             else { Write-Output "Active relay pointer stale: $id (board.md missing)" }
         }
     } else { Write-Output 'No live v2 relay board; installation does not create one.' }
-    Write-Output "WorkflowProfile=v2; packageVersion=$($state.packageVersion); WorkflowMode=$($state.workflowMode); SkillTarget=$($state.skillTarget); coreLines=$totalLines/150; host loading=unknown; no files written."
+    $hookLabel=if ($stopHookTargets.Count -gt 0) { $stopHookTargets -join ',' } else { 'none' }
+    if ($stopHookTargets.Count -gt 0) {
+        Write-Output "Stop hooks verified (static integrity only): $hookLabel; host trust authorization (Codex TUI, Grok --trust / /hooks-trust, Agy runtime) and live loading must be confirmed in a real host session."
+    } else {
+        Write-Output 'Stop hooks: none installed.'
+    }
+    if ($state.skillTarget -ceq 'none') {
+        Write-Output 'Notice: SkillTarget=none; no host skill discovery copy is deployed (read docs/engrelay/skills/engrelay/SKILL.md explicitly or install with -SkillTarget).'
+    }
+    try {
+        if ($env:OS -eq 'Windows_NT' -or $PSVersionTable.PSVersion.Major -le 5) {
+            $execPolicy=''
+            if (Get-Command Get-ExecutionPolicy -ErrorAction SilentlyContinue) {
+                $execPolicy=[string](Get-ExecutionPolicy)
+                $persistentPolicy=''
+                try {
+                    $scopes=@(Get-ExecutionPolicy -List)
+                    foreach ($scopeName in @('MachinePolicy','UserPolicy','CurrentUser','LocalMachine')) {
+                        $row=$scopes | Where-Object { [string]$_.Scope -ceq $scopeName } | Select-Object -First 1
+                        if ($null -ne $row -and [string]$row.ExecutionPolicy -cne 'Undefined') {
+                            $persistentPolicy=[string]$row.ExecutionPolicy
+                            break
+                        }
+                    }
+                    if ([string]::IsNullOrEmpty($persistentPolicy) -and $PSVersionTable.PSVersion.Major -le 5) {
+                        $persistentPolicy='Restricted'
+                    }
+                } catch {}
+                $reportPolicy=if ($execPolicy -in @('Restricted','AllSigned')) { $execPolicy } elseif ($persistentPolicy -in @('Restricted','AllSigned')) { $persistentPolicy } else { '' }
+                if ($reportPolicy) {
+                    Write-Output "Notice: PowerShell ExecutionPolicy is $reportPolicy; local helper scripts (such as apply_patch.ps1) may be blocked unless invoked with an approved policy. doctor.ps1 does not modify ExecutionPolicy."
+                }
+            }
+        }
+    } catch {}
+    Write-Output "WorkflowProfile=v2; packageVersion=$($state.packageVersion); WorkflowMode=$($state.workflowMode); SkillTarget=$($state.skillTarget); StopHookTarget=$hookLabel; coreLines=$totalLines/150; host loading=unknown; no files written."
     exit 0
 } catch { Write-Output ('ERROR: '+$_.Exception.Message); exit 1 }
