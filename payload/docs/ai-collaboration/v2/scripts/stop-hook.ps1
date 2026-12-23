@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('codex', 'agy', 'grok')]
     [string]$HostFormat,
-    [string]$ProjectRoot = ''
+    [string]$ProjectRoot = '',
+    [switch]$Explain
 )
 
 Set-StrictMode -Version Latest
@@ -11,10 +12,27 @@ $ErrorActionPreference = 'Stop'
 
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {}
 try { [Console]::InputEncoding = New-Object Text.UTF8Encoding($false) } catch {}
-$utf8Strict = New-Object Text.UTF8Encoding($false, $true)
 $hostMode = $HostFormat.ToLowerInvariant()
+$script:diag = [ordered]@{
+    host = $hostMode
+    decision = ''
+    stage = ''
+    reason = ''
+    projectRoot = ''
+    parsedCommand = $null
+    replyAllowsExit = $null
+    checkpointFresh = $null
+}
 
-function Emit-Allow {
+function Emit-Allow([string]$Stage = 'allow', [string]$Detail = '') {
+    if ($Explain) {
+        $script:diag.decision = 'allow'
+        $script:diag.stage = $Stage
+        $script:diag.reason = $Detail
+        [Console]::Out.WriteLine(([pscustomobject]$script:diag | ConvertTo-Json -Depth 6 -Compress))
+        [Console]::Out.Flush()
+        exit 0
+    }
     if ($hostMode -ceq 'agy') {
         [Console]::Out.WriteLine('{}')
         [Console]::Out.Flush()
@@ -22,8 +40,16 @@ function Emit-Allow {
     exit 0
 }
 
-function Emit-Block([string]$Reason) {
+function Emit-Block([string]$Reason, [string]$Stage = 'block_premature_exit') {
     $decision = if ($hostMode -ceq 'agy') { 'continue' } else { 'block' }
+    if ($Explain) {
+        $script:diag.decision = $decision
+        $script:diag.stage = $Stage
+        $script:diag.reason = $Reason
+        [Console]::Out.WriteLine(([pscustomobject]$script:diag | ConvertTo-Json -Depth 6 -Compress))
+        [Console]::Out.Flush()
+        exit 0
+    }
     $payload = [ordered]@{
         decision = $decision
         reason = $Reason
@@ -32,6 +58,13 @@ function Emit-Block([string]$Reason) {
     [Console]::Out.WriteLine($json)
     [Console]::Out.Flush()
     exit 0
+}
+
+try {
+    . (Join-Path $PSScriptRoot 'common.ps1')
+    $utf8Strict = $script:EngRelayUtf8Strict
+} catch {
+    Emit-Allow 'common_load_failed' $_.Exception.Message
 }
 
 function Get-Prop([object]$Obj, [string]$Name, [object]$Default = $null) {
@@ -57,34 +90,11 @@ function Test-Truthy([object]$Value) {
 }
 
 function Assert-NoReparse([string]$Path, [string]$Root) {
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
-    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
-    if ($full -cne $rootFull -and -not $full.StartsWith($rootFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        return $false
-    }
-    $cursor = $full
-    while (-not [string]::IsNullOrEmpty($cursor)) {
-        if (Test-Path -LiteralPath $cursor) {
-            try {
-                if (((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                    return $false
-                }
-            } catch {
-                return $false
-            }
-        }
-        $parent = Split-Path -Parent $cursor
-        if ([string]::IsNullOrEmpty($parent) -or $parent -ceq $cursor) { break }
-        $cursor = $parent
-    }
-    return $true
+    return (Test-EngRelayNoReparse $Path $Root)
 }
 
 function Read-Utf8Text([string]$Path) {
-    $bytes = [IO.File]::ReadAllBytes($Path)
-    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191
-    if ($hasBom) { return $utf8Strict.GetString($bytes, 3, $bytes.Length - 3) }
-    return $utf8Strict.GetString($bytes)
+    return (Read-EngRelayUtf8 $Path)
 }
 
 function Parse-TimestampUtc([object]$Value) {
@@ -643,44 +653,7 @@ function Test-ValidCheckpointTrigger([string]$Block) {
     $norm = ($Block -replace "`r`n", "`n" -replace "`r", "`n")
     $mTrig = [regex]::Match($norm, '(?im)^\s*(?:-\s*)?(?:\*\*)?Trigger(?:\*\*)?\s*:\s*(.+)$')
     if (-not $mTrig.Success) { return $false }
-    $candidate = $mTrig.Groups[1].Value.Trim()
-    # Strip one matched pair of outer backticks or quotes if present.
-    if ($candidate.Length -ge 2) {
-        $first = $candidate[0]
-        $last = $candidate[$candidate.Length - 1]
-        if (($first -eq '`' -and $last -eq '`') -or ($first -eq '"' -and $last -eq '"') -or ($first -eq "'" -and $last -eq "'")) {
-            $candidate = $candidate.Substring(1, $candidate.Length - 2).Trim()
-        }
-    }
-    if ([string]::IsNullOrWhiteSpace($candidate)) { return $false }
-
-    # Closed structured trigger allowlist:
-    # 1) user_pause[: <optional non-placeholder note>] or user_pause | <note>
-    $mPause = [regex]::Match($candidate, '(?i)^user_pause(?:\s*[:|]\s*(.*))?$')
-    if ($mPause.Success) {
-        $detail = if ($mPause.Groups.Count -ge 2) { $mPause.Groups[1].Value.Trim() } else { '' }
-        if ($detail -match '^<[^>]+>$') { return $false }
-        return $true
-    }
-
-    # 2) host_hard_limit: <non-empty non-placeholder signal> or host_hard_limit | <signal>
-    $mLimit = [regex]::Match($candidate, '(?i)^host_hard_limit\s*[:|]\s*(.+)$')
-    if ($mLimit.Success) {
-        $signal = $mLimit.Groups[1].Value.Trim()
-        if ($signal.Length -ge 2) {
-            $sFirst = $signal[0]
-            $sLast = $signal[$signal.Length - 1]
-            if (($sFirst -eq '`' -and $sLast -eq '`') -or ($sFirst -eq '"' -and $sLast -eq '"') -or ($sFirst -eq "'" -and $sLast -eq "'")) {
-                $signal = $signal.Substring(1, $signal.Length - 2).Trim()
-            }
-        }
-        if ([string]::IsNullOrWhiteSpace($signal)) { return $false }
-        if ($signal -match '^<[^>]+>$') { return $false }
-        if ($signal.ToLowerInvariant() -in @('none', 'n/a', 'na', 'tbd', 'todo', '-', 'null', 'empty')) { return $false }
-        return $true
-    }
-
-    return $false
+    return (Test-EngRelayCheckpointTriggerValue $mTrig.Groups[1].Value)
 }
 
 function Get-CheckpointInfo([string]$TargetFull, [string]$Mode, [string]$Scope) {
@@ -809,37 +782,39 @@ function Test-ReplyAllowsExit([string]$AssistantText, [object]$UserSpec, [string
 
 try {
     $rawInput = [Console]::In.ReadToEnd()
-    if ([string]::IsNullOrWhiteSpace($rawInput)) { Emit-Allow }
+    if ($null -ne $rawInput) { $rawInput = $rawInput.TrimStart([char]0xFEFF) }
+    if ([string]::IsNullOrWhiteSpace($rawInput)) { Emit-Allow 'empty_stdin' 'Stdin payload is empty' }
     $payload = $null
-    try { $payload = $rawInput | ConvertFrom-Json } catch { Emit-Allow }
+    try { $payload = $rawInput | ConvertFrom-Json } catch { Emit-Allow 'invalid_json' ($_.Exception.Message + ' [head=' + $rawInput.Substring(0, [Math]::Min(40, $rawInput.Length)) + ']') }
     if ($null -eq $payload -or $payload -is [System.Array] -or $payload -is [string] -or $payload -is [ValueType]) {
-        Emit-Allow
+        Emit-Allow 'non_object_json' 'Stdin payload root is not a JSON object'
     }
 
     # Host-specific second-pass guards and termination filters
     if ($hostMode -ceq 'agy') {
         if ((Test-Truthy (Get-Prop $payload 'continuationActive' $false)) -or
             (Test-Truthy (Get-Prop $payload 'continuation_active' $false))) {
-            Emit-Allow
+            Emit-Allow 'second_pass_guard' 'Agy continuationActive is true'
         }
         $termReason = [string](Get-Prop $payload 'terminationReason' '')
         if ($termReason -cne 'NO_TOOL_CALL') {
-            Emit-Allow
+            Emit-Allow 'termination_filter' "Agy terminationReason=$termReason"
         }
     } elseif ($hostMode -ceq 'codex') {
         if ((Test-Truthy (Get-Prop $payload 'stop_hook_active' $false)) -or
             (Test-Truthy (Get-Prop $payload 'stopHookActive' $false))) {
-            Emit-Allow
+            Emit-Allow 'second_pass_guard' 'Codex stop_hook_active is true'
         }
     } elseif ($hostMode -ceq 'grok') {
         if ((Test-Truthy (Get-Prop $payload 'stop_hook_active' $false)) -or
             (Test-Truthy (Get-Prop $payload 'stopHookActive' $false)) -or
             (Test-Truthy ([Environment]::GetEnvironmentVariable('GROK_STOP_HOOK_ACTIVE')))) {
-            Emit-Allow
+            Emit-Allow 'second_pass_guard' 'Grok stop_hook_active is true'
         }
     }
 
     $root = Resolve-ProjectRoot $payload
+    $script:diag.projectRoot = $root
     $userText = ''
     $assistantText = ''
     $currentTurnId = ''
@@ -851,9 +826,9 @@ try {
         $currentTurnId = [string](Get-Prop $payload 'turnId' (Get-Prop $payload 'turn_id' ''))
         $turnStartUtc = Parse-TimestampUtc (Get-Prop $payload 'turnStartTime' (Get-Prop $payload 'turn_started_at' $null))
         $transcriptPath = [string](Get-Prop $payload 'transcriptPath' (Get-Prop $payload 'transcript_path' ''))
-        if ([string]::IsNullOrWhiteSpace($transcriptPath)) { Emit-Allow }
+        if ([string]::IsNullOrWhiteSpace($transcriptPath)) { Emit-Allow 'missing_transcript' 'Agy transcriptPath is empty' }
         $events = Read-TranscriptEvents $transcriptPath
-        if ($null -eq $events -or $events.Count -eq 0) { Emit-Allow }
+        if ($null -eq $events -or $events.Count -eq 0) { Emit-Allow 'empty_transcript' 'Transcript missing or empty' }
         $lastUserIdx = -1
         for ($i = $events.Count - 1; $i -ge 0; $i--) {
             if ([string](Get-Prop $events[$i] 'type' '') -ceq 'USER_INPUT') {
@@ -861,7 +836,7 @@ try {
                 break
             }
         }
-        if ($lastUserIdx -lt 0) { Emit-Allow }
+        if ($lastUserIdx -lt 0) { Emit-Allow 'no_user_input' 'No USER_INPUT event found' }
         if ([string]::IsNullOrWhiteSpace($userText)) { $userText = Get-EventText $events[$lastUserIdx] }
         if ([string]::IsNullOrWhiteSpace($currentTurnId)) { $currentTurnId = Get-EventTurnId $events[$lastUserIdx] }
         if ($null -eq $turnStartUtc) { $turnStartUtc = Get-EventTimestampUtc $events[$lastUserIdx] }
@@ -902,7 +877,7 @@ try {
             $events = Read-TranscriptEvents $transcriptPath
             # A supplied transcript path that is missing, unreadable, empty, or corrupt MUST fail open.
             if ($null -eq $events -or $events.Count -eq 0) {
-                Emit-Allow
+                Emit-Allow 'corrupt_or_empty_transcript' 'Supplied transcript path failed open'
             }
             $lastUserIdx = -1
             for ($i = $events.Count - 1; $i -ge 0; $i--) {
@@ -931,24 +906,29 @@ try {
     }
 
     if ([string]::IsNullOrWhiteSpace($userText) -or [string]::IsNullOrWhiteSpace($assistantText)) {
-        Emit-Allow
+        Emit-Allow 'missing_messages' 'Missing user or assistant text'
     }
 
     $userSpec = Parse-ExplicitUserCommand $userText $root
     if ($null -eq $userSpec) {
-        Emit-Allow
+        Emit-Allow 'no_explicit_command' 'User prompt is not an explicit do/finish invocation'
+    }
+    $script:diag.parsedCommand = $userSpec
+
+    $replyOk = Test-ReplyAllowsExit $assistantText $userSpec $root
+    $script:diag.replyAllowsExit = $replyOk
+    if ($replyOk) {
+        Emit-Allow 'reply_allows_exit' 'Assistant reply contains non-looping exit command or BLOCKED/NEEDS_CONTEXT'
     }
 
-    if (Test-ReplyAllowsExit $assistantText $userSpec $root) {
-        Emit-Allow
-    }
-
-    if (Test-FreshCheckpoint $userSpec $root $currentTurnId $turnStartUtc $turnEvents) {
-        Emit-Allow
+    $ckptFresh = Test-FreshCheckpoint $userSpec $root $currentTurnId $turnStartUtc $turnEvents
+    $script:diag.checkpointFresh = $ckptFresh
+    if ($ckptFresh) {
+        Emit-Allow 'fresh_checkpoint' 'Target-bound fresh Checkpoint with valid structured Trigger found'
     }
 
     $reason = "EngRelay v2 stop-hook: this explicit $($userSpec.mode) turn for $($userSpec.changeId) ended without a valid non-looping Next Step Command or a fresh target-bound Checkpoint (Trigger: user_pause or Trigger: host_hard_limit: <signal>). Continue local implementation and tests now, hand off cleanly (review/none/different target or scope), or surface any unrecoverable tool/policy error verbatim with Command: Wait and 1-3 numbered options."
-    Emit-Block $reason
+    Emit-Block $reason 'block_premature_exit'
 } catch {
-    Emit-Allow
+    Emit-Allow 'exception_fail_open' $_.Exception.Message
 }

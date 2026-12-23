@@ -628,17 +628,23 @@ function Remove-HookJsonEntry([string]$Path, [object]$Record) {
     throw "Unsupported hook format: $($Record.hookFormat)"
 }
 
-function Get-BasePlan([switch]$LegacyV2NoStopHook) {
+function Get-BasePlan([ValidateSet('current','v2-legacy-10file','v2-legacy-no-stop-hook')][string]$V2Layout = 'current') {
     $payload = Join-Path $packageRoot 'payload'
     if (-not (Test-Path -LiteralPath $payload -PathType Container)) { throw 'Payload missing' }
     Assert-NoReparse $payload -AllowSourceCloud
     $items = New-Object 'Collections.Generic.List[object]'
     if ($script:resolvedProfile -eq 'v2') {
         $v2Root = Join-Path $payload 'docs/ai-collaboration/v2'
-        $files = if ($LegacyV2NoStopHook) {
-            @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
-        } else {
-            @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')
+        $files = switch ($V2Layout) {
+            'v2-legacy-no-stop-hook' {
+                @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
+            }
+            'v2-legacy-10file' {
+                @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')
+            }
+            default {
+                @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/common.ps1','scripts/doctor.ps1','scripts/stop-hook.ps1','scripts/relay-ctl.ps1','references/triage-protocol.md','references/change-review-and-archive.md','references/edge-cases.md')
+            }
         }
         foreach ($relative in $files) {
             $source = Join-Path $v2Root $relative
@@ -683,12 +689,12 @@ function Get-BasePlan([switch]$LegacyV2NoStopHook) {
     return $items.ToArray()
 }
 
-function Get-Plan([string]$SelectedTarget, [string[]]$StopHooks = @(), [switch]$LegacyV2NoStopHook) {
+function Get-Plan([string]$SelectedTarget, [string[]]$StopHooks = @(), [ValidateSet('current','v2-legacy-10file','v2-legacy-no-stop-hook')][string]$V2Layout = 'current') {
     if ($script:resolvedProfile -eq 'lite' -and $SelectedTarget -ne 'none') { throw 'Lite supports SkillTarget none only; use explicit RULES.md reading' }
     if ($SelectedTarget -ne 'none' -and -not $targets.ContainsKey($SelectedTarget)) { throw 'Invalid Skill target' }
     if ($script:resolvedProfile -ne 'v2' -and @($StopHooks).Count -gt 0) { throw 'StopHookTarget is supported for WorkflowProfile v2 only' }
     $items = New-Object 'Collections.Generic.List[object]'
-    foreach ($item in @(Get-BasePlan -LegacyV2NoStopHook:$LegacyV2NoStopHook)) {
+    foreach ($item in @(Get-BasePlan -V2Layout $V2Layout)) {
         $items.Add($item)
         $copyPath = Get-SkillCopyPath ([string]$item.path) $SelectedTarget
         if ($null -ne $copyPath) { $items.Add([pscustomobject]@{ path = $copyPath; kind = 'file'; source = $item.source }) }
@@ -926,10 +932,16 @@ function Get-InstalledLayout([object]$State) {
         if (Test-V2PlanMatch $State $selectedTarget $stateHooks $plan) {
             return [pscustomobject]@{Kind='current';Version=$State.packageVersion;Entry=$null;Base=$plan;Map=(Get-LayoutMap $plan)}
         }
-        if ($script:resolvedProfile -ceq 'v2' -and $stateHooks.Count -eq 0) {
-            $priorPlan = @(Get-Plan $selectedTarget @() -LegacyV2NoStopHook)
-            if (Test-V2PlanMatch $State $selectedTarget @() $priorPlan) {
-                return [pscustomobject]@{Kind='prior-v2';Version=$State.packageVersion;Entry=$null;Base=$priorPlan;Map=(Get-LayoutMap $priorPlan)}
+        if ($script:resolvedProfile -ceq 'v2') {
+            $prior10Plan = @(Get-Plan $selectedTarget $stateHooks -V2Layout 'v2-legacy-10file')
+            if (Test-V2PlanMatch $State $selectedTarget $stateHooks $prior10Plan) {
+                return [pscustomobject]@{Kind='prior-v2';Version=$State.packageVersion;Entry=$null;Base=$prior10Plan;Map=(Get-LayoutMap $prior10Plan)}
+            }
+            if ($stateHooks.Count -eq 0) {
+                $priorPlan = @(Get-Plan $selectedTarget @() -V2Layout 'v2-legacy-no-stop-hook')
+                if (Test-V2PlanMatch $State $selectedTarget @() $priorPlan) {
+                    return [pscustomobject]@{Kind='prior-v2';Version=$State.packageVersion;Entry=$null;Base=$priorPlan;Map=(Get-LayoutMap $priorPlan)}
+                }
             }
         }
         throw 'Invalid v2 deployment fingerprint or layout'

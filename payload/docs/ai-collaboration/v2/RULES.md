@@ -1,73 +1,155 @@
 # EngRelay v2 Rules
 
-Activate ONLY when the current task explicitly selects `EngRelay` (or `WorkflowMode: default` without another controller). Discovery, `.ai/relay/` (including `CURRENT`), or historical files never activate it. Use one primary controller per task; never load the legacy `full` handbook or `validate-runtime-state.ps1`. OpenSpec (`proposal`, `design`, `specs`, `tasks.md`) is the sole requirement/task authority. Optional `docs/engrelay.config.md` supplies project commands and quota notes; blank entries never block planning and never waive required acceptance.
+Activate **only** when the current task explicitly selects `EngRelay`
+(or `WorkflowMode: default` without another controller).
+Discovery, `.ai/relay/` (including `CURRENT`), or historical files never activate it.
 
-## 1. Risk, Difficulty, and Sizing Axes (Orthogonal)
+Use one primary controller per task. Never load the legacy `full` handbook
+or `validate-runtime-state.ps1`.
+OpenSpec (`proposal`, `design`, `specs`, `tasks.md`) is the sole requirement
+and task authority. Optional `docs/engrelay.config.md` supplies project commands.
 
-- **Risk (`S|M|H`) + explicit review requirement** SOLELY govern review/verification gates (`C1–C5` never triggers review alone):
-  - **Empty gate** (Risk `S` and no explicit user/project review requirement): implementer self-checks pass → close directly.
-  - **M**: requires independent code review and independent confirmation of `BLOCKER` fixes.
-  - **H** (auth, security, money, data integrity, cross-system contracts, migrations, release gates): requires independent code review AND independent post-repair verification (both executed in independent `review` mode; matching unchanged evidence may be reused).
-- **Independence**: Reviewer/verifier MUST be an independent session from the implementer and fixer (no self-review; no self-verification of required `H` acceptance). Prefer a different model family; when unavailable, a genuinely independent same-family session MAY run `review` and MUST record its actual tool/model. Switching model family alone never proves independence.
-- **Difficulty (`C1–C5`), Workload (`XS|S|M|L` × `可断点|建议连续`), & Weight (`占比`)** guide platform/reset-window selection and progress estimation only (`XS`: 1–2 files; `S`: 3–5 files; `M`: 5–10 files or build/local-DB checks; `L`: ceiling for one cohesive, independently reviewable single-repo milestone, which when marked `可断点` MAY span multiple quota windows via `Checkpoint`). Cross-repo/independent runtime boundaries, multiple independently deliverable phases, isolatable substantial Risk `S` subsets, or unreviewable mega-diffs exceeding one coherent milestone (`> L`) MUST be split (never evade by relabeling as `L`). Assign integer `Weight` percentages (5% steps recommended) summing strictly to `100%`; top `Progress` counts `[x] done` WPs only. Weights never trigger or alter review gates.
+## 1. Risk, Difficulty & Sizing (Orthogonal)
 
-## 2. `plan` Mode (OpenSpec Orchestrator)
+- **Risk (`S|M|H`) + explicit review requirement** solely govern review gates
+  (`C1–C5` never triggers review alone):
+  - **Empty gate** (`S`, no explicit review): self-checks pass → close directly.
+  - **`M`**: independent code review + independent confirmation of `BLOCKER` fixes.
+  - **`H`** (auth, security, money, data integrity, cross-system contracts,
+    migrations, release gates): independent review **and** post-repair verification.
+- **Independence**: Reviewer/verifier must be an independent session from the
+  implementer and fixer. Prefer a different model family; if unavailable,
+  an independent same-family session must record its actual tool/model.
+- **Difficulty (`C1–C5`), Workload (`XS|S|M|L` × `可断点|建议连续`), Weight (`占比`)**
+  guide platform selection and progress only (`XS`: 1–2 files; `S`: 3–5;
+  `M`: 5–10; `L`: ceiling for one cohesive single-repo milestone).
+  Split cross-repo boundaries, independent phases, or `> L` mega-diffs.
+  Integer `Weight` sums strictly to `100%`; top `Progress` counts `[x] done` only.
 
-1. Read the active OpenSpec change (`proposal`, `design`, `specs`, `tasks.md`) and run one `docs/solutions/` lookup for matching pitfalls.
-2. Target **2–5 coarse milestone Work Packages (`WP-01..N`)** (generally `<= 6` unless distinct repo/risk/deliverable boundaries justify more), split ONLY along independent delivery, repo, or risk boundaries where a reviewer can meaningfully reject one WP while approving its neighbor; fold config/tests/docs into the delivering WP. Keep tightly coupled single-repo `M`/`H` layers as one `L / 可断点` milestone using `Checkpoint` rather than serial local-`H` fragments whose verification defers downstream. Never emit DTO-level micro-WPs or unreviewable cross-repo monoliths. Map independent verification, formal `docs/reviews/<change-id>/` records, substantive revisions, and external evidence onto existing WPs; record each part of an old composite task and tick it only when every part is satisfied. `review proposal` suggests that split. Never auto-rewrite an approved task, split `Weight`, or add a parallel checklist.
-3. Write `.ai/relay/<change-id>/board.md` containing:
-   - `Global Constraints` and top `Progress` line (`已完成 0%`, counting `[x] done` WPs only).
-   - WP table: `WP | Module | OpenSpec | Risk | Difficulty | Size/Rhythm | Weight | Review Gate | Deps | Status | Owner/Reviewer` (integer `Weight` summing to `100%`; rebalance to `100%` on replan/split/merge).
-   - When WP count `>= 3` or dependencies exist, append one compact `mermaid flowchart LR` graph with double-quoted node labels and short status tags; table `Status` and `Weight` remain sole authority.
-   - Per-WP block: `Shape` (`ui|backend|concurrency|integration|docs|ops`), `Repo & Diff Scope` (primary boundary: affected repo paths, base ref/range, or file boundary — not an exclusive whitelist that blocks same-repo test-fixture adaptation required by this WP's contract change), `Interfaces` (`Consumes`/`Produces`), `References` (0–2 solution paths), `Deferred / Handoff` (explicit downstream WP for cross-boundary checks), and `Done & Verify`.
-4. After `board.md` exists, write one-line `.ai/relay/CURRENT` for the `<change-id>` locked at entry.
+## 2. Core Modes
 
-## 3. `do` Mode (Platform-Native Execution)
+### `plan <change-id>`
+1. Read `openspec/changes/<change-id>/` and run one `docs/solutions/` lookup.
+2. Slice into **2–5 coarse milestone WPs** (generally `<= 6`) along independent
+   delivery, repo, or risk boundaries. Fold config, tests, and docs into the
+   delivering WP. Keep coupled single-repo `M`/`H` layers as one `L / 可断点` milestone.
+   Map independent verification, formal `docs/reviews/<change-id>/` records,
+   substantive revisions, and external evidence onto existing WPs; tick a
+   composite task only when every part is satisfied. Never auto-rewrite approved
+   tasks, split `Weight`, or add a parallel checklist.
+3. Write `.ai/relay/<change-id>/board.md` with `Global Constraints`,
+   `Progress` (`已完成 0%`), WP table (`Weight` summing to `100%`; rebalance to
+   `100%` on re-plan while retaining cumulative verdicts/signatures),
+   `mermaid flowchart LR` (when WP `>= 3` or deps exist), and per-WP metadata
+   (`Shape`, `Repo & Diff Scope`, `Interfaces`, `References`, `Deferred / Handoff`,
+   `Done & Verify`).
+4. Write one-line `.ai/relay/CURRENT` for the locked `<change-id>`.
 
-1. Execute continuously inside the assigned WP: resolve local design details, implement, run required checks, and simplify diff. A resumed fix also reads the latest unresolved `BLOCKER` list and matching recovery authorization in `wp-XX.md` (`(a)` only for `product`, unconsumed `triage` Phase-2 sign-off for `design`, verified env for `harness`; otherwise zero-write `Command: Wait`).
-2. If actual risk exceeds the plan (e.g., `S` touches auth/contracts), immediately update WP risk in `board.md`/`wp-XX.md` and refresh the review gate; NEVER self-close via `DONE_WITH_CONCERNS`.
-3. Direct-close (`[x] done`) ONLY when the WP's applicable independent review/verification gate is empty and checks pass. Whenever closing a WP (`do`, `review`, or §7.3 mirror), refresh three items together in `board.md`: table `Status`, affected graph node line, and top `Progress` percentage.
-4. **Anti-premature exit**: while local source, DDL, OpenSpec, `docs/solutions/`, or isolated tests can still derive and verify the implementation, `do` MUST keep coding and testing in the current session — absent an explicit user pause or verifiable host hard-limit signal, BOTH writing a zero-edit `Checkpoint` AND exiting with zero product edits, a verbal "not yet implemented" status summary, and a self-referential `Command: do <change-id> <WP-XX>` or `finish <change-id>` are forbidden. Unrelated external/on-site environment gaps are recorded as `⚠️` (their `tasks.md` stays unchecked) and never block local implementation. Modern hosts auto-compact context; the model MUST NOT self-declare context or quota exhaustion from a subjective estimate when local work remains and there is no user pause or verifiable host hard-limit signal (even after partial edits). A `Checkpoint` (≤15-line: done / remaining / traps / next step) is allowed ONLY on explicit user pause or a verifiable host hard-limit/termination signal — **even before the first product edit** (record `Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`) — and stops without triggering review so another platform resumes `do` directly. When a write tool, patch script, read-only/Plan mode, sandbox, permission, or execution-policy restriction causes a blocking failure **unrecoverable in the current session** (distinct from a transient tool error recovered via valid retry/fallback, which MUST continue local work), report the failing tool/command and verbatim error summary, list 1–3 numbered unblock options, and emit `Command: Wait` (never masking the blocker with a self-referential `do`/`finish`).
-5. On completion: write a ≤60-line summary in `.ai/relay/<change-id>/wp-XX.md` (status `DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`, actual repo/diff scope covering untracked/staged/committed files, commands run and input match, risks). On `BLOCKED`, change strategy (add context/upgrade tier/split/escalate); never blind-retry. On true `NEEDS_CONTEXT` (a business/contract conflict not derivable from local source, DDL, OpenSpec, or tests) or a missing critical prerequisite, list 1–3 concrete owner-decision options or the exact missing prerequisite and emit `Command: Wait` — never a looping `do`/`finish`.
-6. **Same-repo fixture vs upstream defect**: When this WP's OpenSpec contract change makes same-repo existing test fixtures or assertions stale without changing upstream production logic or agreed behavior, update those fixtures in the current `do` (keep the rest of the upstream diff), list the files and full-test evidence in `wp-XX.md`, and do NOT reopen an already `[x] done` upstream WP. If integration uncovers a true out-of-scope upstream `WP-YY` production-code or behavior defect, or needs a cross-repo edit, refuse those edits, record evidence, and NEVER emit self-referential `Command: do <change-id> <WP-XX>`; route an unclosed in-budget `WP-YY` to `do <change-id> <WP-YY>` (`Alternate: finish <change-id>`), an already `[x] done` `WP-YY` to `Command: finish <change-id>` (§3b.3 Reopen-on-Edit), and only an unauthorized or unverified `[~] blocked` `WP-YY` to `Command: Wait`.
+### `do <change-id> <WP-XX>`
+1. Read `board.md`, any existing `wp-XX.md` checkpoint, and matching recovery
+   auth if resuming a blocked WP.
+2. Work continuously within WP scope and `Global Constraints`.
+   If actual risk exceeds plan, raise WP risk and refresh the review gate
+   immediately; never self-close via `DONE_WITH_CONCERNS`.
+3. Direct-close (`[x] done`) only when the applicable gate is empty and checks pass.
+   Refresh three items together in `board.md`: table `Status`, Mermaid node line,
+   and top `Progress` %.
+4. Write a `<= 60`-line summary to `.ai/relay/<change-id>/wp-XX.md`
+   (status `DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`, actual diff scope,
+   commands run, input match, risks). On `BLOCKED`, change strategy (add context,
+   upgrade tier, split, or escalate) — never blind-retry. On true `NEEDS_CONTEXT`
+   or missing prerequisite, list 1–3 numbered options and emit `Command: Wait`.
 
-## 3b. `finish` Mode (Whole-Change Closeout & Direct No-`plan` Execution)
+### `finish [<change-id>] [scope: <selector>]`
+1. Works with `board.md` (remaining tasks + cross-WP fixes) or directly without
+   `plan` (keeping §1 `H` risk floor).
+2. Write a `<= 60`-line summary to `.ai/relay/<change-id>/finish.md`.
+3. Direct-close only satisfied empty-gate (`S`) acceptance.
+   Never count unrun external/on-site checks as passed.
+4. Before handing off to `review change`, precheck required local docs and any
+   explicitly required `docs/reviews/<change-id>/` index and round file;
+   never pre-fill `PASS`. Unsafe, undetermined, or conflicting targets emit
+   1–3 numbered options and `Command: Wait`.
+5. Focused runs require the `scope:` prefix and never force `100%`.
+   True `NEEDS_CONTEXT` or missing prerequisite emits 1–3 numbered options and
+   `Command: Wait`. For `Reopen-on-Edit`, `scope:` details, or read-only `PASS`
+   mirroring, read `references/edge-cases.md`.
 
-1. Execute remaining OpenSpec work with `board.md` (repairing cross-WP integration defects in place) or directly without `plan`/`board.md` (`openspec/changes/<change-id>/` + one `docs/solutions/` lookup). **Continuous local progress**: calling `finish` authorizes completing every locally implementable task plus targeted/isolated tests in this session — absent an explicit user pause or verifiable host hard-limit signal, a `Checkpoint` after read-only research, scratch notes, or partial edits AND a zero-edit verbal status summary with a self-referential `Command: finish` are forbidden (modern hosts auto-compact; never self-declare context or quota exhaustion; genuine pauses or hard stops remain exempt even before the first product edit), and unrelated external/on-site environment gaps MUST be recorded as `⚠️` (their `tasks.md` stays unchecked) instead of stopping local work. Unrecoverable write-tool, patch-script, read-only/Plan, sandbox, permission, or execution-policy failures (distinct from recovered transient tool errors, which MUST continue local work) MUST report the tool/command and verbatim error summary, list 1–3 numbered unblock options, and emit `Command: Wait` (never self-referential `finish`). Without a board, §1's `> L`/cross-repo/multi-phase split guidance is an upfront recommendation to run `plan <change-id>` (never a mid-implementation excuse to stop); §1's `H` floor still applies.
-2. **No-board risk floor**: Without `board.md`, evaluate orthogonal `Risk (S|M|H)` and explicit gates from OpenSpec + actual touched scope keeping §1's `H` floor (auth, security, money, data integrity, cross-system contracts, migrations, release gates MUST be `H`, never `M` or `S`).
-3. **Reopen-on-edit**: When `finish` repairs or changes an already `[x] done` upstream production behavior or agreed acceptance, BEFORE any `Checkpoint` or `review change` handoff, reopen ONLY affected items (`board.md` `Status` → `[~] in_progress`, Mermaid node, deduct `Weight` from `Progress`, mark stale prior `PASS` superseded in `Progress Ledger` retaining cumulative counts/signatures, uncheck affected `tasks.md` items; unaffected WPs stay closed). Updating same-repo old test fixtures solely to match a downstream contract (no upstream production-logic or agreed-acceptance change) does NOT reopen that `[x] done` WP. Subsequent `review change` MUST cover both reopened repairs and remaining tasks.
-4. **State & checkpoint**: Write `<= 60`-line summary (evaluated Risk/gate, scope, reopened items, checks & input match) to `.ai/relay/<change-id>/finish.md`; on explicit user pause or a verifiable host hard-limit/termination signal (record `Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`; a subjective context or quota estimate is not a trigger) append `<= 15`-line `Checkpoint` and stop without triggering review. On true `NEEDS_CONTEXT` (a business/contract conflict not derivable from local source, DDL, OpenSpec, or tests) or a missing critical prerequisite, list 1–3 concrete owner-decision options or the exact missing prerequisite and emit `Command: Wait` — never a self-referential `finish`.
-5. **Close vs `review change` & `PASS` mirroring**: Direct-close ONLY the acceptance actually satisfied when its applicable gate is empty (`S`, no explicit review) and checks pass (tick ONLY those `tasks.md` items; refresh `board.md` by actual closed weight, reaching `100%` only when EVERY acceptance is closed). Unrun on-site/external checks are NEVER counted as passed: while no local result awaits review and only external/authorization items remain, keep them unchecked and emit `Command: Wait` (`Gate` naming the missing item). Otherwise route to `review change <change-id>` (`H` `BLOCKER` repairs with self-checks alone NEVER close): `review change PASS` directly closes its satisfied `tasks.md` and `board.md` items (§7.2/§7.3). When an unsynced matching-input `review-change.md` `PASS` remains (e.g., from a read-only sandbox), `finish` mirrors only `PASS`-covered items (post-`PASS` drift → `Command: review change <change-id>`): pure mirror-close (`no code edits`, `Command: none`) applies ONLY when all acceptance is closed; on partial `PASS`, close only the covered subset (never force `100%`), continue implementing uncovered tasks, and re-evaluate reopen/gates for new edits. Before handing off to `review change`, precheck required local docs and any explicitly required `docs/reviews/<change-id>/` index and round file and never pre-fill `PASS`; if a required target is unsafe, undetermined, or conflicting, list 1–3 numbered options and emit `Command: Wait`. After review, inherit `PASS` only for a diff proven to be faithful transcription, index maintenance, task ticks, progress, or an existing evidence reference — never by file extension, path, or commit id alone. A substantive description change is checked for implementation and acceptance impact and for its own gate even when acceptance semantics are unchanged. Product behavior, config, test logic, an acceptance-semantic change, or an unprovable input match reopens only the affected items.
-6. **Optional focus** `finish [<change-id>] [scope: <selector>]`: the `scope:` prefix is mandatory (bare `WP-` or other shorthand is forbidden). While focused work stays unclosed, the quota `Checkpoint` card (and any read-only fallback pending-mirror card) MUST keep `Command: finish <change-id> scope: <selector>` verbatim, so a copied card resumes or fallback-mirrors only inside `<selector>` — never touching out-of-scope locally implementable sections, never forcing `board.md` to `100%`, never ticking out-of-scope/`⚠️` `tasks.md` items — while in-scope blocked inheritance and Reopen-on-Edit still apply and `CURRENT` stays the one-line `<change-id>` (the selector lives in `finish.md`). Once `<selector>` closes (directly via `review change PASS` or `finish`), emit the remainder card: `finish <change-id>` (or a ready `do <change-id> <WP-YY>`) while local work remains, `Wait` when only external/authorization items remain, `none` only when every acceptance in the change is closed.
-7. **Admission**: Inherit cumulative counts/blocks from `board.md`/`wp-XX.md`/`review-change.md` (§5.2/§7.3); match recovery to `failure_class` (§5.3: plain `(a)` never bypasses `design` or unverified `harness`, consumed `triage` budget never replays). Unmet admission fails closed with zero writes (including `CURRENT`) and `Command: Wait`.
+### `review <change-id> <WP-XX>`
+1. Start from `board.md`, `wp-XX.md`, and complete WP diff scope
+   (untracked, staged, committed; isolating sibling WPs).
+2. Verify reused test evidence matches current inputs; run targeted checks
+   for doubts or required `H` verification.
+3. Output `<= 50` lines per round: verdict (`PASS|FIX REQUIRED`),
+   `BLOCKER` (finite, objectively verifiable pass criteria), `NOTE`,
+   and `⚠️ Cannot verify from diff`.
+4. `PASS` with `⚠️` is allowed only if `⚠️` does not block this WP's acceptance
+   and maps to a named downstream WP.
+5. **Write allowlist**: Write only `.ai/relay/<change-id>/`, allowed `CURRENT`,
+   and `tasks.md` when mapped acceptance is fully satisfied.
+   Never modify product source, config, or tests (including after `FIX REQUIRED` or `(a)`).
 
-## 4. `review` Mode (Bounded Independent Review & `H` Verification)
+## 3. Anti-Premature Exit & Checkpoints
 
-1. **Minimal entry & scoped reads**: Start from `board.md` WP entry, `wp-XX.md`, and complete WP change scope (covering multi-repo, untracked, staged, and committed changes while isolating shared-worktree sibling edits). Read authoritative OpenSpec, module `AGENTS.md`, callers, and full source whenever needed to verify spec compliance or trace a concrete risk.
-2. **Evidence & triage**: Confirm reused implementer test output matches current reviewed inputs; run targeted checks only for specific doubts or required `H` verification. Output ≤50 lines/round classifying: `BLOCKER` (P0/P1 real bugs, security/money/concurrency/contract/build failures; MUST state finite, objectively verifiable pass criteria — no round-by-round free-text whack-a-mole), `NOTE` (non-blocking style/extra-coverage ideas), and `⚠️ Cannot verify from diff`. If Round 1 finds the contract cannot close pass criteria (contradiction, wrong split, unbounded free-text automation), escalate immediately per §5.1 (`failure_class: design` → unique `triage`).
-3. **Review PASS vs Acceptance Complete**: `⚠️` allows `review PASS` ONLY when it does not block the WP's required acceptance AND maps explicitly to a named downstream WP in `board.md`. Without a downstream owner or when verification environment is unavailable, affected OpenSpec `tasks.md` items and the parent change MUST stay incomplete while independent WPs proceed. Only tick `tasks.md` when mapped acceptance is fully satisfied.
-4. **Write allowlist**: `review` may write only `.ai/relay/<change-id>/`, `.ai/relay/CURRENT` when this call used an explicit `<change-id>` or a missing/stale pointer with exactly one valid board, and `tasks.md` only when mapped acceptance is fully satisfied. It MUST NOT modify product source, config, or tests, including after `FIX REQUIRED` or an in-session `(a)`. Record the verdict or bounded authorization (keep the cumulative count) and stop. The fixer session runs `do <change-id> <WP-XX>` (or `triage <change-id> target: <WP-XX>` on `design` block); the same uncontaminated review session performs the next round.
+- While local source, DDL, OpenSpec, or isolated tests can derive and verify
+  implementation, `do`/`finish` **must keep coding and testing** in this session.
+- Absent an explicit user pause or verifiable host hard-limit signal,
+  **both** a zero-edit `Checkpoint` and a zero-edit verbal status summary
+  with a self-referential `Command` are forbidden.
+  Never self-declare context or quota exhaustion (modern hosts auto-compact).
+- Unrelated external/on-site gaps are recorded as `⚠️`
+  (leaving their `tasks.md` unchecked) and never block local work.
+- A `<= 15`-line `Checkpoint` is allowed **only** on explicit user pause
+  or verifiable host hard-limit signal (even before the first product edit),
+  using `Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`.
+  It stops without triggering review.
+- Unrecoverable local tool, sandbox, permission, or execution-policy failures
+  require the failing tool/command, verbatim error summary,
+  1–3 numbered unblock options, and `Command: Wait`.
 
-## 5. Circuit Breaker & `[~] blocked` Recovery
+## 4. Circuit Breaker & Recovery
 
-1. **Hard 2-round cap & `failure_class: product|design|harness`**: Round 2 checks Round 1 `BLOCKER`s AND any real `BLOCKER` (new P0/P1, safety, contract, or build failure) in the fix's blast radius; only promoting `NOTE`s to `BLOCKER` is forbidden. Classes: `product` (clear contract, local impl or closable proposal defect), `design` (OpenSpec contradiction, non-finitely-verifiable rule, wrong WP boundary, or 2-round non-convergence), `harness` (env/encoding/sandbox/toolchain). Round-1 unclosed/unverifiable contract (even mixed with `product` items), unresolved Round 2, or 2 consecutive identical failure signatures MUST halt immediately as `[~] blocked` with `failure_class` (blocking dependents only; 2–4 line root-cause triage on `design`, 3 owner options on `product`/`harness`).
-2. **Cumulative history**: Verdict count and failure signatures bind to the **unfinished mapped acceptance** in `board.md` `Progress Ledger` — NEVER reset by re-`plan`, `triage`, splitting, renaming WP ID, switching platforms, or moving between WP, `finish`, and change-level reviews (§7).
-3. **Recovery (class-matched, non-substitutable)**: `harness` blocks resume ONLY after verified environment readiness holds. `product`/ceiling blocks require explicit owner choice: (a) finite bounded extra fix+review cycle (retaining history), (b) explicit deferral keeping `tasks.md` unchecked, or (c) distinct owner-limited acceptance (never recorded as technical verification pass). `design` blocks recover ONLY via `triage` Phase-2 owner sign-off matching the latest unconsumed `Triage-ID` (§8), granting **at most 1 controlled fix + 1 independent re-review** combined across ALL execution/review lanes for that same mapped acceptance (proposal-level routes directly to `review proposal` consuming the 1 re-review); once consumed, lane switches or confirmation replays MUST fail closed zero-write. Plain `(a)` applies ONLY to `product`/ceiling blocks and MUST NEVER substitute for `design` `triage` sign-off or `harness` recovery verification. Review sessions (`review`, `review proposal|change`) stay read-only after `(a)` and stop; execution lanes (`do`, `finish`, `fix proposal|change`) receiving valid explicit `product` `(a)` in-session record `(a)` retaining cumulative count and execute that bounded repair immediately.
+- **Hard 2-round cap**: Round 2 checks Round 1 `BLOCKER`s and fix-scope
+  regressions (never promote `NOTE`s). Round-1 unverifiable contracts,
+  unresolved Round 2, or 2 consecutive identical failure signatures halt
+  as `[~] blocked` with `failure_class: product|design|harness`.
+- Verdict counts and signatures bind to unfinished mapped acceptance and never
+  reset across re-`plan`, `triage`, renaming, or platform switches.
+- For class-matched recovery and two-phase `triage`,
+  read `references/triage-protocol.md`.
 
-## 6. Next Step Card and `.ai/relay/CURRENT`
+## 5. Next Step Card & `CURRENT`
 
-1. **Next Step**: End `plan`, `triage`, `do`, `finish`, `review`, `review|fix proposal|change` with one advisory card (never auto-launch sessions or self-grant rounds). Its body is always five lines: `Primary`, `Command` (one executable `do|review <change-id> <WP-XX>`, `triage <change-id> target: <WP-XX|proposal|change>`, or `plan|finish|review|fix proposal|change <change-id>`, `Wait` with no repair or same-input rerun, or `none`), `Axes`, `Gate`, `Alternate` (or `none`). **Review routing priority**: (1) `failure_class: design` (Round-1 unverifiable/unclosed contract or Round-2/same-signature `design` block, even mixed with `product`) → unique `Command: triage <change-id> target: <WP-XX|proposal|change>` (overrides `fix`/`do`/`Wait`); (2) in-budget closable `product` (or confirmed `product` `(a)`) → `do`/`fix proposal`/`fix change`; (3) unauthorized `product`/ceiling block or unverified `harness` block → `Command: Wait` (no repair/rerun). When `board.md` has exactly 1 remaining ready unblocked WP `<WP-XX>`, local work is executable, and no more specific post-review handoff applies, primary `Command` is `finish <change-id>` and `Alternate` is `do <change-id> <WP-XX>`. `review proposal PASS` sets `Command: plan <change-id>` and `Alternate: finish <change-id>`. On `review change PASS`, sync any required formal record (§7.2) first, close only satisfied items, then route by the remainder; this overrides the last-ready-WP default. An unsafe, undetermined, or conflicting required archive target lists numbered options and `Wait`. Every acceptance closed → `none`. Only external evidence or authorization left → `Wait` (keep actual closed weight; do not force `100%`). A read-only failure to write `docs/reviews/<change-id>/`, `tasks.md`, or `board.md` uses the same `finish` route as other local work. An unclosed focus keeps `finish <change-id> scope: <selector>` verbatim and `Gate` names the gap; do not narrow the selector. With no focus, or after that scope closes, one locatable remaining item uses scoped `finish`, and multiple or unshrinkable local work uses `finish <change-id>`. When local work remains and exactly one ready unblocked WP exists, `Alternate` is `do <change-id> <WP-XX>`; otherwise `Alternate` is `none`. A substantive document revision self-closes only on an empty gate (`S`, no explicit review, no open `M`/`H` WP gate, and not §1 `H`) after checks and every sub-item pass; otherwise leave it unchecked and emit `review change <change-id>` (`H` repairs need independent re-verification). Input-matched unaffected items keep their `PASS`. `finish` recommends itself only for a real checkpoint resume (focused runs keep `Command: finish <change-id> scope: <selector>` verbatim), remaining local work after a partial/focused closure, or read-only `PASS` mirror fallback; `NEEDS_CONTEXT` ambiguity, `triage` Phase 1 wait, unauthorized/unverified blocks, or only external/authorization items left emit `Command: Wait`, and `100%` progress / `Command: none` stay reserved for a change whose EVERY acceptance is closed. Any mode that emits `Command: Wait` MUST, in the reply body immediately before the card, list 1–3 numbered (`1.`–`3.`) actionable options or unblock steps (copyable reply wording, required authorization, or the command to run once unblocked) and name the single blocker in `Gate`.
-2. **CURRENT lock**: `.ai/relay/CURRENT` is one trimmed line matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` with no `..`, separator, or `:`. Resolve in two phases. (a) *Read-only identity*: an explicit `<change-id>` or a valid CURRENT locks the target for the whole call (later edits do not retarget it) and is echoed first as `Change: <change-id>`. Anchor = `board.md` for WP commands; an active `openspec/changes/<change-id>/` (not `archive/`) for proposal commands; for `finish`, `triage`, and change commands, that directory or an existing `board.md`. Reports never filter candidates. Only a missing or stale CURRENT falls back: exactly one candidate is selected; two or more, or none, lists candidates and stops (card `Command: Wait`, `Gate` naming ids). (b) *Admission*: only after (a) and §3b/§7/§8 checks pass may a call write CURRENT or any file; refused calls leave CURRENT byte-identical or absent. `doctor.ps1` only reads CURRENT. (c) *Mandatory-prefix parsing*: `finish [<change-id>] [scope: <selector>]` and `triage [<change-id>] [target: proposal|change|<WP-XX>]` require `scope:` / `target:` prefixes (bare `WP-`/`proposal`/`change` shorthand forbidden); every bare single identifier — including `WP-01`, `WP-99`, or a typo — resolves ONLY as `<change-id>` with active anchors first, and unknown bare ids or two bare args fail closed zero-write with `Command: Wait`, never falling back to `CURRENT` or read as a selector/target.
+End every mode with one five-line advisory card:
+- `Primary`: next logical action (never auto-launch sessions).
+- `Command`: one executable command (`do|review <change-id> <WP-XX>`,
+  `triage <change-id> target: <target>`,
+  `plan|finish|review|fix proposal|change <change-id>`), `Wait`, or `none`.
+- `Axes`: risk / difficulty / size summary.
+- `Gate`: review gate, recovery condition, or single blocker.
+- `Alternate`: alternate ready command or `none`.
 
-## 7. Change-Level Proposal and Change Review (`review|fix proposal|change`)
+Key routing rules:
+- `review proposal PASS` sets `Command: plan <change-id>` (`Alternate: finish <change-id>`).
+- On `review change PASS`, sync any required formal record first, close only
+  satisfied items, then route by remainder (this overrides the last-ready-WP
+  default): all closed → `none`; external-only → `Wait`; unclosed focus keeps
+  `finish <change-id> scope: <selector>` verbatim (do not narrow); otherwise
+  one locatable local item uses scoped `finish` and multiple use `finish <change-id>`.
+- Otherwise, when `board.md` has exactly 1 remaining ready unblocked WP,
+  default `Command` is `finish <change-id>` (`Alternate: do <change-id> <WP-XX>`).
+- Review priority: `design` block → `triage`; in-budget `product` → `do`/`fix`;
+  unauthorized `product` or unverified `harness` block → `Wait`.
+- Any `Command: Wait` must list **1–3 numbered actionable options** immediately
+  before the card and name the single blocker in `Gate`.
+- `.ai/relay/CURRENT` is one trimmed valid `<change-id>` line;
+  explicit `<change-id>` locks the call and echoes `Change: <change-id>` first.
+  For conflicts and mandatory prefixes, read `references/edge-cases.md`.
 
-1. **Reports (append-only)**: `proposal` pair → `.ai/relay/<change-id>/review-proposal.md`; `change` pair → `review-change.md`. Use `## Round N`, `## Revision Feedback (Round N)`, and `## Recovery / Owner disposition`; never rewrite earlier verdicts, counts, or signatures. Change-level `Axes` take the highest WP risk in `board.md`, `finish.md` assessment when no board exists, or `unknown`.
-2. **Write allowlist**: `review proposal` checks finite verifiability of automated rules (unbounded free-text/blacklist regexes → Round-1 `[~] blocked`, `failure_class: design`, unique `triage <change-id> target: proposal`, suggesting closed structured fields/enums or manual review), appends its report (plus CURRENT per §6) and nothing else; `review change` appends its report (plus CURRENT per §6) and, ONLY on `PASS`, directly ticks fully satisfied `tasks.md` and refreshes `board.md` per §7.3 (never forcing `100%` or ticking `⚠️`/out-of-scope items). On `PASS` only, when the active change explicitly requires a safely resolved `docs/reviews/<change-id>/` index and round file rooted at that change's primary repo root, `review change` may also sync the round after `review-change.md` is saved: scope, reviewed inputs, verdict, verification summary, evidence references, and open items only. Preserve human content and history; do not copy private logs. Refuse the archive write — and do not edit product, tests, config, architecture, incident reports, or requirement design — when the path crosses directories, escapes through a link, mixes purposes, or conflicts with an existing same-round record. Other review modes, `fix` authorization, and non-`PASS` verdicts never write that archive; if the change does not require it, do not create it. Order: save the report, write the round, update the index, read it back, then tick satisfied tasks and refresh an existing board. If the index write fails after the report is saved, record what was written and what is missing (append to the report when writable, otherwise say it in the reply), keep the record task unchecked, and hand off a scoped `finish` for the gap. Resume matches change, round, and inputs and fills only missing content; it must not duplicate a record, overwrite history, or consume a review round. Conflicting inputs or a conflicting same-round verdict are not overwritten. Neither review mode may EVER edit product source, config, tests, or `proposal`/`design`/`specs`, including after `FIX REQUIRED`, `[~] blocked`, or an in-session `(a)`. `fix proposal` revises only `openspec/changes/<change-id>/*` and appends feedback; never product code. `fix change` fixes only confirmed defects in product, test, or config files, runs targeted checks, updates affected docs and `tasks.md` only when acceptance is satisfied, and appends feedback. Neither `fix` commits, archives, or releases.
-3. **Same-acceptance inheritance & continuous execution**: change-level reviews, `finish`, and WP `do`/`review` share one cumulative count, `failure_class` (`product|design|harness`), and blocked state per unfinished mapped acceptance (OpenSpec item plus failure signature), recorded in the report. `fix change` never writes `board.md`. When a user executes cohesive single-repo work continuously without per-WP reviews, an independent `review change <change-id>` satisfies the independent gate per §7.2/§7.3 and directly closes its satisfied items on `PASS` (`tasks.md` ticked; if `board.md` exists, `Progress Ledger` row, WP table status, affected graph node line, and actual top `Progress` % refreshed; never forcing `100%` or ticking uncovered/`⚠️` items). If `review change` ran in a read-only sandbox (or recorded a non-`PASS` verdict), the next WP or `finish` session touching the acceptance mirrors the latest valid matching-input report verdict (into `board.md` or `finish.md`) and closes any `PASS`-satisfied items without another review; until mirrored, the report governs. Mirroring adds no verdict and never resets the count or signature. A change review of an acceptance already blocked by two rounds (or by WP `[~] blocked`) reports it but inherits the block (`design` → `triage`; otherwise `Wait`); a change-level block likewise stops WP `do` and `finish` on that acceptance. Different acceptance items and proposal-stage rounds are counted separately; a shared `<change-id>` never merges them.
-4. **Fix admission (read-only, before any write)**: missing report → stop and name the `review` command; last round `PASS` without open items → stop; block admission strictly matches `failure_class` (§5.3): `product` needs `(a)`, `harness` needs verified env recovery, `design` needs unconsumed `triage` Phase-2 `## Recovery / Owner disposition` (plain `(a)` refused; consumed `triage` budget never replays). A refused fix writes zero bytes (including `CURRENT`).
+## 6. On-Demand References (`docs/engrelay/references/`)
 
-## 8. `triage` Mode (Two-Phase Orchestrator Exception Takeover)
-
-1. **Target disambiguation (zero new files)**: `triage [<change-id>] [target: proposal|change|<WP-XX>]` requires `target:` (§6.2c). Fixed report mapping: `proposal` → `review-proposal.md`, `change` → `review-change.md`, `<WP-XX>` → `wp-XX.md`. Omitting `target:` scans open triageable targets: `1` → auto-select and echo `Target:`; `0` → zero-write refuse (no open blocker/stall) and route normal command or `Wait`; `≥ 2` (e.g., dual reports or multiple blocked WPs) → zero-write refuse (including `CURRENT`), list numbered `target:` commands, and `Command: Wait`.
-2. **Phase 1 (read-only diagnosis & options)**: Read OpenSpec, review reports, runtime state, and failing code. Append `## Triage` to the single target file ONLY with `Target`, incrementing `Triage-ID` (e.g., `proposal-T1`, `change-T1`, `WP-01-T2`; a new Phase 1 marks prior proposals superseded), base round/inputs, root cause, **Option A (recommended, exact change list)**, and **Option B (alternate or defer/limited acceptance)**. Zero edits to OpenSpec, `board.md`, or product/test code. List 1–3 numbered confirmation options naming target and latest `Triage-ID`, then `Command: Wait`.
-3. **Phase 2 (confirmed contract revision & single-use budget)**: Re-read target report on disk before writing. Admit ONLY when target is unique, confirmation matches latest unconsumed/unsuperseded `Triage-ID` and valid option (same-session reply binds just-emitted `Triage-ID` re-checked on disk; cross-session resume MUST state latest `Triage-ID`), and base round/contract inputs have no unreviewed drift; else zero-write refuse (including `CURRENT`) with latest `Triage-ID` options and `Command: Wait`. Append `## Recovery / Owner disposition` (recording confirmed `Triage-ID`, mapped acceptance, single-use budget marker; keeping all prior counts/signatures). Revise ONLY `openspec/changes/<change-id>/*` (update existing `board.md` keeping `100%` weight; NEVER create `board.md` for direct `finish`), run `openspec validate <change-id> --strict` if available, NEVER edit product source/tests (defer/limited acceptance edits report only, keeping `tasks.md` unchecked). Route to `do <change-id> <WP-XX>`, `fix change <change-id>`, `finish <change-id>`, or `review proposal <change-id>` (proposal consumes the 1 re-review directly); never self-review or self-close gated `tasks.md`.
+Load only when triggered:
+- `triage-protocol.md` — `[~] blocked`, `failure_class`, `(a)` recovery, `triage`.
+- `change-review-and-archive.md` — `review|fix proposal|change`, archive safety.
+- `edge-cases.md` — `CURRENT` conflicts, `scope:`, `Reopen-on-Edit`,
+  fixture vs upstream defect, read-only `PASS` mirror, unrecoverable tool failures.

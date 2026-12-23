@@ -2,25 +2,20 @@
 param([Parameter(Mandatory=$true)][string]$WorkspaceRoot,[string]$PackageRoot='',[Alias('Host')][string]$HostTarget='')
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$utf8=New-Object Text.UTF8Encoding($false,$true)
+. (Join-Path $PSScriptRoot 'common.ps1')
+$utf8=$script:EngRelayUtf8Strict
 $root=[IO.Path]::GetFullPath($WorkspaceRoot).TrimEnd('\','/')
 $targets=@{agents='.agents';codex='.codex';claude='.claude';cursor='.cursor';opencode='.opencode';antigravity='.agent';gemini='.gemini';iflow='.iflow';qwen='.qwen'}
 function Safe-Path([string]$Base,[string]$Relative) {
-    if ([string]::IsNullOrWhiteSpace($Relative) -or $Relative -match '[:\\]' -or $Relative.StartsWith('/') -or $Relative -match '(^|/)\.\.?(/|$)') { throw 'Unsafe diagnostic path' }
-    $full=[IO.Path]::GetFullPath((Join-Path $Base $Relative)); $cursor=$full
-    if (-not $full.StartsWith($Base+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Diagnostic path escaped root' }
-    while ($cursor) {
-        if ((Test-Path -LiteralPath $cursor) -and ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Reparse point in diagnostic input; not followed' }
-        $parent=Split-Path -Parent $cursor; if ($parent -eq $cursor) { break }; $cursor=$parent
+    try { return (Resolve-EngRelaySafePath $Base $Relative 'Unsafe diagnostic path') }
+    catch {
+        if ($_.Exception.Message -like 'Reparse point*') { throw 'Reparse point in diagnostic input; not followed' }
+        if ($_.Exception.Message -like '*escaped root*') { throw 'Diagnostic path escaped root' }
+        throw 'Unsafe diagnostic path'
     }
-    return $full
 }
-function Read-Text([string]$Path) { return $utf8.GetString([IO.File]::ReadAllBytes($Path)).TrimStart([char]0xfeff) }
-function Get-HashBytes([byte[]]$Bytes) {
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant() }
-    finally { $sha.Dispose() }
-}
+function Read-Text([string]$Path) { return (Read-EngRelayUtf8 $Path) }
+function Get-HashBytes([byte[]]$Bytes) { return (Get-EngRelaySha256 $Bytes) }
 function ConvertTo-CanonicalJson([object]$Value) {
     if ($null -eq $Value) { return 'null' }
     if ($Value -is [bool]) { return $(if ($Value) { 'true' } else { 'false' }) }
@@ -96,11 +91,18 @@ function Test-HookJsonRecord([string]$Path,[object]$Record) {
     }
     throw "Unsupported hook format: $fmt"
 }
-function Get-LineCount([string]$Path) {
-    $text=Read-Text $Path
-    if ([string]::IsNullOrEmpty($text)) { return 0 }
-    $trimmed=[regex]::Replace($text,'\r?\n\z','')
-    return @($trimmed -split "`r?`n").Count
+function Get-MaxProseLineLength([string]$Path) {
+    $text=(Read-Text $Path) -replace "`r`n","`n" -replace "`r","`n"
+    $inFence=$false; $maxLen=0
+    foreach ($line in ($text -split "`n")) {
+        if ($line -match '^\s*```') { $inFence=-not $inFence; continue }
+        if ($inFence) { continue }
+        if ($line -match '^\s*\|') { continue }
+        if ($line -match '^\s*(?:-\s*)?https?://\S+\s*$') { continue }
+        if ($line -match '^\s*\[[^\]]+\]:\s*https?://\S+(?:\s+(?:"[^"]*"|''[^'']*''|\([^)]*\)))?\s*$') { continue }
+        if ($line.Length -gt $maxLen) { $maxLen=$line.Length }
+    }
+    return $maxLen
 }
 try {
     $manifest=Safe-Path $root '.ai-collaboration-install/manifest.json'
@@ -117,7 +119,7 @@ try {
     if ($state.phase -eq 'inactive') { Write-Output 'WorkflowProfile=v2; inactive; host loading=unknown; no files written.'; exit 0 }
     if ($state.phase -cne 'installed') { throw "Interrupted installation phase=$($state.phase); retain manifest backups and upgrade-files recovery material" }
     $expected=@{'AGENTS.md'='agents';'.gitignore'='gitignore';'docs/engrelay.config.md'='project-document'}
-    foreach ($file in @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1')) {
+    foreach ($file in @('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/common.ps1','scripts/doctor.ps1','scripts/stop-hook.ps1','scripts/relay-ctl.ps1','references/triage-protocol.md','references/change-review-and-archive.md','references/edge-cases.md')) {
         $expected['docs/engrelay/'+$file]='file'
     }
     if ($state.skillTarget -cne 'none') {
@@ -176,10 +178,12 @@ try {
         }
     }
     if ($seen.Count -ne $expected.Count) { throw 'Incomplete v2 ownership set' }
-    $rulesLines=Get-LineCount (Safe-Path $root 'docs/engrelay/RULES.md')
-    $skillLines=Get-LineCount (Safe-Path $root 'docs/engrelay/skills/engrelay/SKILL.md')
-    $totalLines=$rulesLines+$skillLines
-    if ($totalLines -gt 150) { throw "Core v2 protocol exceeds 150-line budget: $totalLines lines" }
+    $rulesPath=Safe-Path $root 'docs/engrelay/RULES.md'
+    $skillPath=Safe-Path $root 'docs/engrelay/skills/engrelay/SKILL.md'
+    $totalBytes=[int64]([IO.File]::ReadAllBytes($rulesPath).Length + [IO.File]::ReadAllBytes($skillPath).Length)
+    $maxLine=[Math]::Max((Get-MaxProseLineLength $rulesPath),(Get-MaxProseLineLength $skillPath))
+    if ($totalBytes -gt 14336) { throw "Core v2 protocol exceeds 14336-byte budget: $totalBytes bytes" }
+    if ($maxLine -gt 300) { throw "Core v2 protocol exceeds 300-char prose line limit: $maxLine chars" }
     if ($PackageRoot) {
         $package=[IO.Path]::GetFullPath($PackageRoot).TrimEnd('\','/')
         $manager=Safe-Path $package 'scripts/manage.ps1'
@@ -258,6 +262,6 @@ try {
             }
         }
     } catch {}
-    Write-Output "WorkflowProfile=v2; packageVersion=$($state.packageVersion); WorkflowMode=$($state.workflowMode); SkillTarget=$($state.skillTarget); StopHookTarget=$hookLabel; coreLines=$totalLines/150; host loading=unknown; no files written."
+    Write-Output "WorkflowProfile=v2; packageVersion=$($state.packageVersion); WorkflowMode=$($state.workflowMode); SkillTarget=$($state.skillTarget); StopHookTarget=$hookLabel; coreBytes=$totalBytes/14336; coreMaxLine=$maxLine/300; host loading=unknown; no files written."
     exit 0
 } catch { Write-Output ('ERROR: '+$_.Exception.Message); exit 1 }

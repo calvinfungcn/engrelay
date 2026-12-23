@@ -124,16 +124,20 @@ The 1.10.0+ manager writes manifest v2 and records the profile (`v2`, `full`, or
 exact deployment set, and LF/UTF-8 fingerprint. Fresh installs without `-WorkflowProfile`
 default to `v2`, while existing `full`/`lite` installs preserve their recorded profile.
 Full excludes both `v2/` and `lite/` source subtrees; `v2` lives under
-`payload/docs/ai-collaboration/v2/` with a hard 150-line budget across `RULES.md` +
-`skills/engrelay/SKILL.md`. Development fixtures do not refresh the root release snapshot.
+`payload/docs/ai-collaboration/v2/` with a dual budget across `RULES.md` +
+`skills/engrelay/SKILL.md` (`<= 14,336` bytes combined and `<= 300`-char prose lines),
+plus on-demand `references/` and shared `scripts/common.ps1` / `scripts/relay-ctl.ps1`.
+Development fixtures do not refresh the root release snapshot.
 
 `scripts/test-v2-workflow.ps1 -PackageRoot <complete-test-package>` checks the `v2`
-lifecycle, 150-line budget, read-only `v2` `doctor.ps1`, config/runtime preservation,
-and non-switching compatibility for `full`/`lite`. Legacy Full fixture tests pass
-`-WorkflowProfile full` explicitly. Run checks under Windows PowerShell 5.1 and
-PowerShell 7 when both are available (report missing runtimes explicitly rather than
-claiming coverage). `scripts/test-lite-state.ps1` and `scripts/test-workflow-profiles.ps1`
-remain available for Lite/Full regression checks.
+lifecycle, dual byte/line-length budget, protocol contract preservation, read-only `v2`
+`doctor.ps1`, 9-file/10-file legacy upgrade compatibility, config/runtime preservation,
+and non-switching compatibility for `full`/`lite`. `scripts/test-v2-relay-ctl.ps1` checks
+`relay-ctl.ps1`, `stop-hook.ps1 -Explain`, and `common.ps1` fail-open behavior. Legacy
+Full fixture tests pass `-WorkflowProfile full` explicitly. Run checks under Windows
+PowerShell 5.1 and PowerShell 7 when both are available (report missing runtimes explicitly
+rather than claiming coverage). `scripts/test-lite-state.ps1` and
+`scripts/test-workflow-profiles.ps1` remain available for Lite/Full regression checks.
 
 ## Local setup and next conversation
 

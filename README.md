@@ -11,49 +11,38 @@ used to call work complete.
 
 **Version 2.6.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT License](LICENSE)
 
-## Workflow profiles (v2 default, 2.0)
+## Workflow profiles (v2 default)
 
-`scripts/manage.ps1` supports `-WorkflowProfile v2|full|lite`.
-Fresh installs now default to **v2** (`WorkflowMode=optional`, `SkillTarget=none`);
-existing `full` and `lite` installations retain their recorded profile when
-`-WorkflowProfile` is omitted on `Upgrade`, `SetMode`, `Status`, or `CheckVersion`.
+`scripts/manage.ps1` supports `-WorkflowProfile v2|full|lite`. Fresh installs default to **v2** (`WorkflowMode=optional`, `SkillTarget=none`); existing `full` and `lite` installations retain their recorded profile when `-WorkflowProfile` is omitted.
 
-- **v2 (default for new installs)**: lean cross-platform OpenSpec relay (`docs/engrelay/RULES.md` + unified `engrelay` Skill, hard budget ≤ 150 lines combined), three WP modes (`plan` slicing 2–5 coarse milestones with `100%` `Weight` and `mermaid flowchart LR` topology / `do` / `review`), whole-change & direct no-`plan` `finish [<change-id>] [scope: <selector>]` (`.ai/relay/<change-id>/finish.md`, preserving §1 `H` risk floor, Reopen-on-Edit for affected done items, mandatory `scope:` prefix with fail-closed bare-identifier parsing, and continuous local progress that records unrelated external gaps as `⚠️` instead of an early `Checkpoint`), change-level `review|fix proposal|change` with fixed `review-proposal.md` / `review-change.md` reports (where `review change PASS` directly ticks satisfied `tasks.md` and refreshes `board.md` without product edits, keeping `finish` mirroring as read-only sandbox fallback), execution-lane one-step `(a)` repair vs review-lane read-only stop, non-self-referential `do` upstream-defect routing, orthogonal **Risk (`S|M|H`)** gates + **Difficulty (`C1–C5`) × Workload (`XS|S|M|L` × `可断点|建议连续`, meaning breakable or preferably continuous)** sizing, ≤15-line cross-platform checkpoints, hard 2-round review circuit breaker, per-change `.ai/relay/<change-id>/` state, a one-line `.ai/relay/CURRENT` shorthand pointer, a five-line Next Step card (recommending `finish <change-id>` as primary when only 1 WP remains), project-owned `docs/engrelay.config.md`, optional single-target Skill discovery copy, and optional portable host `Stop` Hook guardrails via `-StopHookTarget none|codex|agy|grok|all` (default `none`; `scripts/stop-hook.ps1` with zero Python venv dependency). See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
-- **Finish gates & anti-early-stop**: independent `review change PASS` directly closes the satisfied `tasks.md` and `board.md` acceptance it covers (emitting `Command: none` when all closed, `finish <change-id>` when local work remains, `Wait` when only external/authorization items remain, or `finish` mirror fallback only if a read-only sandbox could not write `tasks.md`/`board.md`); M/H risk or explicit review requirements still route to independent review, and H risk keeps its required independent review and post-repair verification. A `do`/`finish` call authorizes continuous local implementation plus isolated/targeted tests in one session: absent an explicit user pause or verifiable host hard-limit signal (which remains exempt even before the first product edit), BOTH a zero-edit `Checkpoint` AND a zero-edit verbal "not yet implemented" summary with a self-referential `Command: do/finish` are forbidden, and the agent must never self-declare context or quota exhaustion. Unrecoverable write-tool, patch-script, read-only/Plan, sandbox, permission, or execution-policy failures (distinct from recovered transient tool errors, which must continue local work) must surface the tool/command and verbatim error summary with 1–3 numbered unblock options and `Command: Wait`. `Checkpoint` is only for an explicit user pause or a recorded host hard-limit signal. Same-repo test fixtures stale only because this WP changed the contract are updated in the current WP and do not reopen an `[x] done` upstream WP; a true upstream production defect on an already `[x] done` WP routes to `finish <change-id>`, and `Command: Wait` is reserved for an unauthorized or unverified block. Every `Command: Wait` lists 1–3 numbered actionable options immediately before the card, and `Gate` names the single blocker. True `NEEDS_CONTEXT` or a missing critical prerequisite uses that same form. Focused `scope:` runs close only in-scope acceptance, never force `100%`, and keep the selector on quota checkpoint (plus any read-only fallback) cards. `PASS` is the review verdict: when the change requires it, the reviewer syncs `docs/reviews/<change-id>/` and then closes only satisfied acceptance. `Command: none` means every acceptance is already closed. `Command: Wait` means only on-site evidence, external authorization, or an unsafe required archive target remains, so those tasks stay unchecked. `finish <change-id> scope: <selector>` continues one local remainder or keeps an unclosed focus; it does not replace an open `M`/`H` review. These checks and fictional drills do not establish external host loading.
+- **v2 (default)**: lean OpenSpec relay protocol for multi-platform AI coding agents. Always-loaded core (`docs/engrelay/RULES.md` + `docs/engrelay/skills/engrelay/SKILL.md`) is capped at `<= 14 KB` with `<= 300`-char prose lines; low-frequency protocols live in `docs/engrelay/references/` and load on demand. See [EngRelay v2](payload/docs/ai-collaboration/v2/README.md).
 - **Full & Lite (frozen legacy profiles)**: pass `-WorkflowProfile full` or `-WorkflowProfile lite` explicitly for new installs that want the v1 role chain (`docs/ai-collaboration/`) or v1 Lite sequential queue (`docs/engrelay-lite/`).
+
+### 3-step minimal loop
+
+```text
+plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
+                              ↘ Skip plan for small tasks: finish <change-id>
+```
+
+- **Orthogonal gates**: Risk (`S|M|H`) is decoupled from Difficulty/Size (`C1–C5` × `XS–L`). `S` closes directly after self-checks; `M` requires independent review; `H` requires independent review plus post-repair verification.
+- **Cross-platform checkpoints & helper**: State lives in `.ai/relay/<change-id>/` and a one-line `CURRENT` pointer. A `<= 15`-line `Checkpoint` (`Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`) is allowed only on explicit user pause or a verifiable host hard-limit signal. Optional zero-dependency `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`) prevents manual Markdown/percentage drift.
+- **Optional Stop Hook guardrails**: Pass `-StopHookTarget codex,agy,grok` (or `all`) to install the zero-venv `scripts/stop-hook.ps1` guard against premature exits (supports `-Explain` for offline JSON diagnostics).
+
+### Quick install
 
 ```powershell
 # Default fresh install (v2, optional mode, SkillTarget none)
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject
-# v2 with a single host discovery copy of the unified engrelay Skill
+# Optional: deploy a single host discovery copy of the engrelay Skill
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile v2 -SkillTarget cursor
-# v2 with optional portable Stop Hook guardrails (none | codex | agy | grok | all)
+# Optional: enable Stop Hook guardrails (none | codex | agy | grok | all)
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile v2 -StopHookTarget codex,agy
 # Explicit legacy Full or Lite install
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile lite -SkillTarget none
 ```
 
-Tests use isolated complete working-tree packages; the source checkout is not an
-installation source. Verification on this workstation ran across Windows PowerShell 5.1
-and PowerShell 7.6.10 (`test-v2-workflow.ps1`, `test-workflow-profiles.ps1`,
-`test-human-doc-lifecycle.ps1`, `test-public-package.ps1`, plus `test-lite-state.ps1` on PS 5.1)
-alongside disposable fictional `v2` drills (independent second-session `do` continuation and
-independent two-round `review`). A later v2 ergonomics revision rechecked `test-v2-workflow.ps1` and `test-workflow-profiles.ps1` on Windows PowerShell 5.1.26100.9818 and PowerShell 7.6.10 with disposable working-tree packages, and ran a fictional drill of two-session review reuse, Next Step cards, and `.ai/relay/CURRENT`. The release candidate was then checked from a clean archive; external Codex/Cursor/Claude host loading remains unverified locally.
-New installations use manifest v2; trusted v1 Full converts only through Upgrade.
-The original v1.9.6 manager refuses v2. Keep the matching complete package, manager
-and original recovery material. Upgrade, repeated Install and SetMode never switch
-profiles: preserve evidence, coordinate project entries, then use protected
-Uninstall/Install for an explicitly requested switch. Project-owned Lite config
-and runtime survive upgrade/uninstall; ordinary package drift still refuses.
-Private Lite is not automatically adopted, and unfinished tasks are not migrated.
-The existing entry-file baseline shows 86.3% fewer static AGENTS.md bytes in Lite;
-this is not a reduction in total context, tokens or latency. Single-artifact task/review
-records are a protocol design, not proof of runtime adherence. The bounded Phase 3
-S/M/H and queue pilot has invocation evidence; results and review status are recorded
-in the source review history. Separately, this context/feedback improvement received
-independent review on one S continuation and one normal M implementation. Fixed-input
-evidence used text only. Evidence does not establish all-host adherence or token
-savings. Read the matching package's complete inventory before installation.
+> **Verification & compatibility**: Scripts target Windows PowerShell 5.1 and PowerShell 7. Tests run on isolated working-tree packages; fictional drills and static checks do not prove external host loading or universal model adherence. `Upgrade`, `SetMode`, and repeated `Install` never switch profiles implicitly. Prior v2 9-file (`v2.0–v2.4.1`) and 10-file (`v2.5.0–v2.6.0`, with/without hooks) layouts upgrade cleanly. See [CHANGELOG.md](CHANGELOG.md) for release history and detailed verification records.
 
 ## What you get
 

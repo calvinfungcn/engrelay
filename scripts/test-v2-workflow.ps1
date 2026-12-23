@@ -50,13 +50,14 @@ function State([string]$Project) { return (Get-Content -LiteralPath (Join-Path $
 try {
     $null=New-Item -ItemType Directory -Path $fixture -Force
 
-    # 1. Hard line-count budgets on package source
-    $rulesLines=@((Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md'))).Count
-    $skillLines=@((Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md'))).Count
+    # 1. Hard byte & readability budgets on package source
+    $rulesPath=Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md'
+    $skillPath=Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md'
+    $rulesBytes=[int64]([IO.File]::ReadAllBytes($rulesPath).Length)
+    $skillBytes=[int64]([IO.File]::ReadAllBytes($skillPath).Length)
     $agentLines=@((Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/agent-rules.md'))).Count
-    Assert (($rulesLines+$skillLines) -le 150) "v2 RULES+SKILL line budget <= 150 (actual $($rulesLines+$skillLines))"
+    Assert (($rulesBytes+$skillBytes) -le 14336) "v2 RULES+SKILL byte budget <= 14336 (actual $($rulesBytes+$skillBytes))"
     Assert ($agentLines -le 18) "v2 agent-rules line budget <= 18 (actual $agentLines)"
-
     # 2. Default Install selects v2, optional, none
     $v2=New-Project 'default-v2'
     Write-Project $v2 'AGENTS.md' 'Original project rules.'
@@ -72,7 +73,7 @@ try {
 
     # 3. Read-only doctor & Full doctor forwarding
     $docOut=Doctor 'V2-02 doctor none' $v2 'payload/docs/ai-collaboration/v2/scripts/doctor.ps1' $true $PackageRoot 'WorkflowProfile=v2'
-    Assert ($docOut.Contains('coreLines=')) 'Doctor reports core line budget'
+    Assert ($docOut.Contains('coreBytes=')) 'Doctor reports core byte budget'
     $null=Doctor 'V2-03 Full doctor forwards v2' $v2 'payload/docs/ai-collaboration/scripts/doctor.ps1' $true $PackageRoot 'WorkflowProfile=v2'
 
     # 4. Runtime & config preservation across SetMode, Upgrade, Uninstall
@@ -316,26 +317,47 @@ try {
     $null=Call 'V2-12 Lite Upgrade without profile' $lite @('-Action','Upgrade')
     Assert ((State $lite).workflowProfile -ceq 'lite') 'Lite Upgrade preserves lite profile'
 
-    # 10. Package integrity & exact 149/150/151 line-count budget boundaries (LF, CRLF, no trailing newline)
+    # 10. Package integrity & exact byte / prose line-length budget boundaries
     $mutPkg=Join-Path $fixture 'mutated-package'
     Copy-Item -LiteralPath $PackageRoot -Destination $mutPkg -Recurse
     $mutRules=Join-Path $mutPkg 'payload/docs/ai-collaboration/v2/RULES.md'
-    $baseRules=@((Get-Content -LiteralPath $mutRules))
-    $curSkill=@((Get-Content -LiteralPath (Join-Path $mutPkg 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md'))).Count
+    $baseRulesBytes=[IO.File]::ReadAllBytes($mutRules)
+    $baseRulesText=$utf8.GetString($baseRulesBytes)
+    $skillBytesLen=[int64]([IO.File]::ReadAllBytes((Join-Path $mutPkg 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md')).Length)
+    $baseTotal=[int64]($baseRulesBytes.Length + $skillBytesLen)
     $cases=@(
-        @{ label='149-lf';   total=149; nl="`n";   trailing=$true;  pass=$true;  diag='coreLines=149/150' },
-        @{ label='150-lf';   total=150; nl="`n";   trailing=$true;  pass=$true;  diag='coreLines=150/150' },
-        @{ label='150-crlf'; total=150; nl="`r`n"; trailing=$true;  pass=$true;  diag='coreLines=150/150' },
-        @{ label='150-nonl'; total=150; nl="`n";   trailing=$false; pass=$true;  diag='coreLines=150/150' },
-        @{ label='151-lf';   total=151; nl="`n";   trailing=$true;  pass=$false; diag='exceeds 150-line budget: 151 lines' }
+        @{ label='14335-bytes'; target=14335; lineLen=0;   pass=$true;  diag='coreBytes=14335/14336' },
+        @{ label='14336-bytes'; target=14336; lineLen=0;   pass=$true;  diag='coreBytes=14336/14336' },
+        @{ label='14337-bytes'; target=14337; lineLen=0;   pass=$false; diag='exceeds 14336-byte budget: 14337 bytes' },
+        @{ label='301-char';    target=0;     lineLen=301; pass=$false; diag='exceeds 300-char prose line limit: 301 chars' },
+        @{ label='url-prose'; target=0; lineLen=0; text=('https://example.org/ ' + ('long prose ' * 30)); pass=$false; diag='exceeds 300-char prose line limit:' },
+        @{ label='long-url'; target=0; lineLen=0; text=('https://example.org/' + ('a' * 320)); pass=$true; diag='coreBytes=' },
+        @{ label='url-reference'; target=0; lineLen=0; text=('[ref]: https://example.org/' + ('a' * 320) + ' "title"'); pass=$true; diag='coreBytes=' },
+        @{ label='reference-prose'; target=0; lineLen=0; text=('[ref]: https://example.org/ ' + ('long prose ' * 30)); pass=$false; diag='exceeds 300-char prose line limit:' }
     )
     foreach ($c in $cases) {
-        $needRules=$c.total-$curSkill
-        $padCount=$needRules-$baseRules.Count
-        $lines=@($baseRules)+(1..$padCount | ForEach-Object { "Pad line $_" })
-        $content=($lines -join $c.nl)+$(if ($c.trailing) { $c.nl } else { '' })
-        [IO.File]::WriteAllText($mutRules,$content,$utf8)
-        Assert ((@((Get-Content -LiteralPath $mutRules)).Count + $curSkill) -eq $c.total) ("Fixture logical total lines eq $($c.total) for $($c.label)")
+        if ($c.target -gt 0) {
+            $padTotal=$c.target - $baseTotal
+            if ($padTotal -lt 1) { throw "Base rules too large for budget fixture $($c.label)" }
+            $sb=New-Object Text.StringBuilder
+            $null=$sb.Append($baseRulesText)
+            $rem=$padTotal
+            while ($rem -gt 0) {
+                $chunk=[Math]::Min($rem, 100)
+                if ($chunk -gt 1) {
+                    $null=$sb.Append(('a' * ($chunk - 1)) + "`n")
+                } else {
+                    $null=$sb.Append('a')
+                }
+                $rem-=$chunk
+            }
+            [IO.File]::WriteAllText($mutRules,$sb.ToString(),$utf8)
+            Assert (([IO.File]::ReadAllBytes($mutRules).Length + $skillBytesLen) -eq $c.target) ("Fixture total bytes eq $($c.target) for $($c.label)")
+        } else {
+            $fixtureLine=if ($c.ContainsKey('text')) { $c.text } else { 'x' * $c.lineLen }
+            $longLine="`n" + $fixtureLine + "`n"
+            [IO.File]::WriteAllText($mutRules,($baseRulesText + $longLine),$utf8)
+        }
         & (Join-Path $mutPkg 'scripts/update-snapshot.ps1') -PackageRoot $mutPkg -Version '9.0.0' -ForRelease | Out-Null
         $proj=New-Project ('budget-'+$c.label)
         $null=Call ("V2-13 install "+$c.label) $proj @('-Action','Install') $true $false $mutPkg
@@ -364,13 +386,30 @@ try {
 
     # 12. Formal-record phrases plus disposable closeout rehearsal (file diffs, progress, cards)
     $coreText=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/RULES.md') -Raw -Encoding UTF8)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/skills/engrelay/SKILL.md') -Raw -Encoding UTF8)
+    foreach ($refName in @('triage-protocol.md','change-review-and-archive.md','edge-cases.md')) {
+        Assert ($coreText.Contains($refName)) ('Core protocol indexes reference: '+$refName)
+    }
+    $protocolText=$coreText+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/references/triage-protocol.md') -Raw -Encoding UTF8)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/references/change-review-and-archive.md') -Raw -Encoding UTF8)+"`n"+(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/references/edge-cases.md') -Raw -Encoding UTF8)
     foreach ($phrase in @(
         'never pre-fill `PASS`','docs/reviews/<change-id>/','do not copy private logs','link escape','primary repo root',
         'consume a review round','parallel checklist','extension, path, or commit','overrides the last-ready-WP default',
         'do not narrow','review proposal` writes only `review-proposal.md`','Other review modes','empty `S` gate',
         'composite task','Write only `.ai/relay/<change-id>/`','not §1 `H`'
-    )) { Assert ($coreText.Contains($phrase)) ('Core protocol states: '+$phrase) }
-
+    )) { Assert ($protocolText.Contains($phrase)) ('Protocol states: '+$phrase) }
+    $reviewContract=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/references/change-review-and-archive.md') -Raw -Encoding UTF8).Replace([string][char]0x60,'')
+    foreach ($duty in @(
+        'Read openspec/changes/<change-id>/', 'proposal.md, design.md, specs/, and tasks.md',
+        'complete change diff', 'OpenSpec compliance, docs, and evidence',
+        'board.md and finish.md', 'finite, objectively verifiable pass criteria'
+    )) { Assert ($reviewContract.Contains($duty)) ('Change review requires: '+$duty) }
+    $proposalFixSection=[regex]::Match($reviewContract,'(?ms)^- \*\*fix proposal\*\*:.*?(?=^- \*\*fix change\*\*:|\z)').Value
+    $changeFixSection=[regex]::Match($reviewContract,'(?ms)^- \*\*fix change\*\*:.*?(?=^## |\z)').Value
+    Assert ($proposalFixSection.Contains('original independent proposal review session') -and
+        $proposalFixSection.Contains('Command: review proposal <change-id>') -and
+        $proposalFixSection.Contains('Alternate: none')) 'Proposal fix routes to the original independent review session'
+    Assert ($changeFixSection.Contains('independent change review') -and
+        $changeFixSection.Contains('Command: review change <change-id>') -and
+        $changeFixSection.Contains('Alternate: none')) 'Change fix routes to independent change review'
     function Test-FormalTarget([string]$Root,[string]$Change,[string]$Relative) {
         if ([string]::IsNullOrWhiteSpace($Relative)) { return $false }
         $rel=$Relative.Replace('\','/')
@@ -1058,24 +1097,28 @@ try {
     Write-Project $scalarProj '.ai-collaboration-install/manifest.json' $scalarBad
     $null=Call 'C1 scalar stopHookTargets rejected' $scalarProj @('-Action','Status') $false $true $PackageRoot 'Invalid v2 stopHookTargets metadata'
 
-    # C2: Genuine prior-2.5.0 v2 layout (without stop-hook.ps1) upgrades cleanly; tampered prior layout rejected
+    # C2: Genuine prior 9-file (v2.0-v2.4.1) AND 10-file (v2.5.0-v2.6.0, with/without hooks) upgrade cleanly
     $candPkg=Join-Path $fixture 'cand-9-0-0-pkg'
     Copy-Item -LiteralPath $PackageRoot -Destination $candPkg -Recurse
     & (Join-Path $candPkg 'scripts/update-snapshot.ps1') -PackageRoot $candPkg -Version '9.0.0' -ForRelease | Out-Null
+    $legacy10Drop=@('scripts/common.ps1','scripts/relay-ctl.ps1','references/triage-protocol.md','references/change-review-and-archive.md','references/edge-cases.md')
+    $legacy9Drop=@('scripts/stop-hook.ps1') + $legacy10Drop
+    $old9List=@('RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1')
+    $old10List=$old9List + @('scripts/stop-hook.ps1')
+    $curListToken="'RULES.md','README.md','README.zh-CN.md','LICENSE','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/common.ps1','scripts/doctor.ps1','scripts/stop-hook.ps1','scripts/relay-ctl.ps1','references/triage-protocol.md','references/change-review-and-archive.md','references/edge-cases.md'"
+    $curSnapToken="'RULES.md','README.md','README.zh-CN.md','LICENSE','agent-rules.md','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/common.ps1','scripts/doctor.ps1','scripts/stop-hook.ps1','scripts/relay-ctl.ps1','references/triage-protocol.md','references/change-review-and-archive.md','references/edge-cases.md'"
     foreach ($priorTarget in @('none','cursor')) {
         $oldPkg=Join-Path $fixture ('prior-250-pkg-'+$priorTarget)
         Copy-Item -LiteralPath $PackageRoot -Destination $oldPkg -Recurse
-        # Build a genuine prior-2.5.0 package copy by removing stop-hook.ps1 from v2 lists and disk
-        Remove-Item -LiteralPath (Join-Path $oldPkg 'payload/docs/ai-collaboration/v2/scripts/stop-hook.ps1')
+        foreach ($rel in $legacy9Drop) { Remove-Item -LiteralPath (Join-Path $oldPkg ('payload/docs/ai-collaboration/v2/' + $rel)) }
+        $old9Token=($old9List | ForEach-Object { "'$_'" }) -join ','
+        $old9SnapToken=(@('RULES.md','README.md','README.zh-CN.md','LICENSE','agent-rules.md','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1') | ForEach-Object { "'$_'" }) -join ','
         $oldManage=Join-Path $oldPkg 'scripts/manage.ps1'
-        $oldManageTxt=([IO.File]::ReadAllText($oldManage)).Replace(",'scripts/stop-hook.ps1'",'')
-        [IO.File]::WriteAllText($oldManage,$oldManageTxt,$utf8)
+        [IO.File]::WriteAllText($oldManage,([IO.File]::ReadAllText($oldManage)).Replace($curListToken,$old9Token),$utf8)
         $oldSnap=Join-Path $oldPkg 'scripts/update-snapshot.ps1'
-        $oldSnapTxt=([IO.File]::ReadAllText($oldSnap)).Replace(",'scripts/stop-hook.ps1'",'')
-        [IO.File]::WriteAllText($oldSnap,$oldSnapTxt,$utf8)
+        [IO.File]::WriteAllText($oldSnap,([IO.File]::ReadAllText($oldSnap)).Replace($curSnapToken,$old9SnapToken),$utf8)
         $oldDoc=Join-Path $oldPkg 'payload/docs/ai-collaboration/v2/scripts/doctor.ps1'
-        $oldDocTxt=([IO.File]::ReadAllText($oldDoc)).Replace(",'scripts/stop-hook.ps1'",'')
-        [IO.File]::WriteAllText($oldDoc,$oldDocTxt,$utf8)
+        [IO.File]::WriteAllText($oldDoc,([IO.File]::ReadAllText($oldDoc)).Replace($curListToken,$old9Token),$utf8)
         & $oldSnap -PackageRoot $oldPkg -Version '2.5.0' -ForRelease | Out-Null
         $priorProj=New-Project ('prior-v2-'+$priorTarget)
         Write-Project $priorProj 'AGENTS.md' 'Original.'
@@ -1087,8 +1130,36 @@ try {
         Assert (-not (Test-Path -LiteralPath (Join-Path $priorProj 'docs/engrelay/scripts/stop-hook.ps1'))) ('Prior v2 lacks stop-hook.ps1 ('+$priorTarget+')')
         $null=Call ("C2 CheckVersion sees prior "+$priorTarget) $priorProj @('-Action','CheckVersion') $true $true $candPkg 'upgrade=available'
         $null=Call ("C2 Upgrade migrates prior "+$priorTarget) $priorProj @('-Action','Upgrade') $true $false $candPkg
-        Assert (Test-Path -LiteralPath (Join-Path $priorProj 'docs/engrelay/scripts/stop-hook.ps1') -PathType Leaf) ('Upgrade adds stop-hook.ps1 ('+$priorTarget+')')
+        foreach ($added in $legacy9Drop) { Assert (Test-Path -LiteralPath (Join-Path $priorProj ('docs/engrelay/' + $added)) -PathType Leaf) ('Upgrade adds ' + $added + ' (' + $priorTarget + ')') }
         $null=Doctor ("C2 doctor after upgrade "+$priorTarget) $priorProj $doctorRel $true $candPkg 'WorkflowProfile=v2'
+    }
+    foreach ($hookSpec in @(@{name='nohook';arg='none'},@{name='codex-agy';arg='codex,agy'})) {
+        $old10Pkg=Join-Path $fixture ('prior-260-pkg-'+$hookSpec.name)
+        Copy-Item -LiteralPath $PackageRoot -Destination $old10Pkg -Recurse
+        foreach ($rel in $legacy10Drop) { Remove-Item -LiteralPath (Join-Path $old10Pkg ('payload/docs/ai-collaboration/v2/' + $rel)) }
+        $old10Token=($old10List | ForEach-Object { "'$_'" }) -join ','
+        $old10SnapToken=(@('RULES.md','README.md','README.zh-CN.md','LICENSE','agent-rules.md','skills/engrelay/SKILL.md','templates/board.md','templates/wp.md','templates/project-config.md','scripts/doctor.ps1','scripts/stop-hook.ps1') | ForEach-Object { "'$_'" }) -join ','
+        $old10Manage=Join-Path $old10Pkg 'scripts/manage.ps1'
+        [IO.File]::WriteAllText($old10Manage,([IO.File]::ReadAllText($old10Manage)).Replace($curListToken,$old10Token),$utf8)
+        $old10Snap=Join-Path $old10Pkg 'scripts/update-snapshot.ps1'
+        [IO.File]::WriteAllText($old10Snap,([IO.File]::ReadAllText($old10Snap)).Replace($curSnapToken,$old10SnapToken),$utf8)
+        $old10Doc=Join-Path $old10Pkg 'payload/docs/ai-collaboration/v2/scripts/doctor.ps1'
+        [IO.File]::WriteAllText($old10Doc,([IO.File]::ReadAllText($old10Doc)).Replace($curListToken,$old10Token),$utf8)
+        & $old10Snap -PackageRoot $old10Pkg -Version '2.6.0' -ForRelease | Out-Null
+        $p10=New-Project ('prior-v260-'+$hookSpec.name)
+        Write-Project $p10 'AGENTS.md' 'Original.'
+        if ($hookSpec.arg -cne 'none') {
+            Write-Project $p10 '.codex/hooks.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo keep-user"}]}]}}'
+        }
+        $null=Call ("C2b prior 2.6.0 install "+$hookSpec.name) $p10 @('-Action','Install','-StopHookTarget',$hookSpec.arg) $true $false $old10Pkg
+        $null=Call ("C2b CheckVersion 2.6.0 "+$hookSpec.name) $p10 @('-Action','CheckVersion') $true $true $candPkg 'upgrade=available'
+        $null=Call ("C2b Status 2.6.0 "+$hookSpec.name) $p10 @('-Action','Status') $true $true $candPkg 'WorkflowProfile=v2'
+        $null=Call ("C2b Upgrade 2.6.0 "+$hookSpec.name) $p10 @('-Action','Upgrade') $true $false $candPkg
+        foreach ($added in $legacy10Drop) { Assert (Test-Path -LiteralPath (Join-Path $p10 ('docs/engrelay/' + $added)) -PathType Leaf) ('2.6.0 upgrade adds ' + $added + ' (' + $hookSpec.name + ')') }
+        if ($hookSpec.arg -cne 'none') {
+            Assert ([IO.File]::ReadAllText((Join-Path $p10 '.codex/hooks.json')).Contains('echo keep-user')) ('2.6.0 upgrade preserves user hook (' + $hookSpec.name + ')')
+        }
+        $null=Doctor ("C2b doctor after 2.6.0 upgrade "+$hookSpec.name) $p10 $doctorRel $true $candPkg 'WorkflowProfile=v2'
     }
     $tamperPrior=New-Project 'prior-v2-tampered'
     Write-Project $tamperPrior 'AGENTS.md' 'Original.'

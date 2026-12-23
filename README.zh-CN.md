@@ -10,39 +10,38 @@ Agent 提供角色提示词、任务和交接模板、按风险引入的独立�
 
 **版本 2.6.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT 许可证](LICENSE)
 
-## 工作流配置（默认 v2，2.0）
+## 工作流配置（默认 v2）
 
-`scripts/manage.ps1` 支持 `-WorkflowProfile v2|full|lite`。
-未安装项目现在默认安装 **v2**（`WorkflowMode=optional`、`SkillTarget=none`）；
-已安装 `full` 或 `lite` 的项目在执行省略 `-WorkflowProfile` 的 `Upgrade`、`SetMode`、`Status` 或 `CheckVersion` 时，继续保留各自既有配置，不隐式转换。
+`scripts/manage.ps1` 支持 `-WorkflowProfile v2|full|lite`。未安装项目默认安装 **v2**（`WorkflowMode=optional`、`SkillTarget=none`）；已有 `full` 或 `lite` 安装在省略 `-WorkflowProfile` 时保留既有配置，不隐式转换。
 
-- **v2（新安装默认）**：面向 OpenSpec 与多平台小额度订阅的极简接力协议（`docs/engrelay/RULES.md` + 单一统一 `engrelay` Skill，核心正文硬上限 ≤ 150 行），包含 WP 三动作闭环（`plan` 拆 2–5 个粗粒里程碑附 `100%` `占比` 与 `mermaid flowchart LR` 拓扑图 / `do` / `review`）、整单收口与无 `plan` 直出 `finish [<change-id>] [scope: <selector>]`（`.ai/relay/<change-id>/finish.md`，无看板沿用 §1 `H` 下限、波及已完成项前先重开并保留历史、聚焦强制 `scope:` 前缀且裸标识 Fail-Closed 解析、本机连续推进并将无关外部缺项记为 `⚠️` 而非提前 `Checkpoint`）、变更级 `review|fix proposal|change` 与固定 `review-proposal.md` / `review-change.md` 报告（其中 `review change PASS` 可直接勾选已满足 `tasks.md` 并同步刷新 `board.md`，不碰产品代码，仅只读沙箱保留 `finish` 兜底镜像）、执行车道一步 `(a)` 授权即修对比审查车道只读停机、`do` 遇上游缺陷防自指路由、正交的**风险门禁（`S|M|H`）**与**难度×体量评估（`C1–C5` × `XS|S|M|L` × `可断点|建议连续`）**、≤15 行无仪式断点、2 轮硬断路器、按变更隔离的 `.ai/relay/<change-id>/`、单行 `.ai/relay/CURRENT` 简写指针、固定五行 `Next Step` 推荐卡（仅剩最后 1 个 WP 时主荐 `finish <change-id>`）、项目自有 `docs/engrelay.config.md`、可选单一宿主 `SkillTarget` 复制，以及可选可移植宿主 `Stop` Hook 护栏（`-StopHookTarget none|codex|agy|grok|all`，默认 `none`，内置无 Python venv 依赖的 `scripts/stop-hook.ps1`）。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
-- **整单收口门禁与反早退**：独立 `review change PASS` 直接闭合其覆盖且满足的 `tasks.md` 与 `board.md` 验收（全单闭合直接输出 `Command: none`，若仍有本地工作输出 `finish <change-id>`，仅余外部/授权项输出 `Wait`；仅只读沙箱无法回写时由 `finish` 兜底镜像）；M/H 风险或显式审查要求仍须转交独立审查，H 风险仍须独立审查及修复后独立验证。调用 `do`/`finish` 即授权在同一会话内连续完成本机可实施编码与隔离/针对性测试：无用户显式暂停或可核验宿主硬限制信号（首笔改动前亦获豁免）时，严禁零改动写 `Checkpoint`，也严禁零改动纯口头汇报“尚未实施”并输出自指 `Command: do/finish`，且不得主观自判上下文/额度耗尽。因只读/Plan 模式、沙箱、权限、补丁脚本或执行策略导致的**当前会话不可恢复阻塞**（区别于已恢复的临时工具报错，后者须继续本地实施），必须原样报告失败工具/命令与错误摘要，附 1–3 个编号解阻选项并输出 `Command: Wait`。`Checkpoint` 仅用于用户显式暂停或断点中记录的宿主硬限制信号。仅因本 WP 契约变更而过期的同仓测试夹具在当前 WP 内更新，不重开已 `[x] done` 的上游 WP；已 `[x] done` 上游的真生产缺陷路由到 `finish <change-id>`，`Command: Wait` 只留给未授权或未核验的阻塞。任意 `Command: Wait` 都在推荐卡前列出 1–3 个带编号的可操作选项，且 `Gate` 写明唯一卡点。真实 `NEEDS_CONTEXT` 或关键前置缺失也使用同一形式。聚焦 `scope:` 运行仅闭合范围内验收、绝不强刷 `100%`，且额度断点卡（及只读兜底卡）原样续携该选择器。`PASS` 是审查结论：变更要求正式记录时，审查者同步 `docs/reviews/<change-id>/` 后只关闭已满足的验收。`Command: none` 表示全部验收已经闭合。`Command: Wait` 表示只剩现场证据、外部授权，或必需的正式记录目标不安全，相关任务保持未勾。`finish <change-id> scope: <selector>` 继续一项本地剩余工作，或原样保持尚未闭合的聚焦范围；它不能代替仍开放的 `M`/`H` 审查。上述检查与虚构演练不证明外部宿主加载。
-- **Full 与 Lite（冻结兼容配置）**：若新项目明确需要 v1 角色链（`docs/ai-collaboration/`）或 v1 Lite 顺序队列（`docs/engrelay-lite/`），可在安装时显式传入 `-WorkflowProfile full` 或 `-WorkflowProfile lite`。
+- **v2（默认）**：面向 OpenSpec 与多平台 AI 编程接力的轻量协议。常驻核心 `docs/engrelay/RULES.md` + `docs/engrelay/skills/engrelay/SKILL.md`（硬预算 `<= 14 KB`，单行正文 `<= 300` 字符），低频细则按需加载 `docs/engrelay/references/`。详见 [EngRelay v2](payload/docs/ai-collaboration/v2/README.zh-CN.md)。
+- **Full 与 Lite（冻结兼容配置）**：仅在明确需要 v1 角色链（`docs/ai-collaboration/`）或 v1 Lite 顺序队列（`docs/engrelay-lite/`）时显式传入 `-WorkflowProfile full` 或 `-WorkflowProfile lite`。
+
+### 3 步最小闭环
+
+```text
+plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
+                              ↘ 小任务跳过 plan：直接 finish <change-id>
+```
+
+- **正交门禁**：风险等级（`S|M|H`）与难度/体量（`C1–C5` × `XS–L`）解耦。`S` 级自测通过直关；`M` 级需独立审查；`H` 级需独立审查及修复后独立验证。
+- **跨平台断点与辅助工具**：状态落在 `.ai/relay/<change-id>/` 与单行 `CURRENT` 指针；仅在用户显式暂停或宿主硬限制信号下写 `<= 15` 行 `Checkpoint`（`Trigger: user_pause` 或 `Trigger: host_hard_limit: <signal>`）。可选零依赖工具 `docs/engrelay/scripts/relay-ctl.ps1`（`resolve`、`sync-board`、`checkpoint`、`validate-card`）减少手工 Markdown 与百分比漂移。
+- **可选 Stop Hook 护栏**：传 `-StopHookTarget codex,agy,grok`（或 `all`）启用无 Python 依赖的 `scripts/stop-hook.ps1` 拦截早退（支持 `-Explain` 离线 JSON 诊断）。
+
+### 快速安装
 
 ```powershell
-# 新项目默认安装（v2、optional 模式、SkillTarget none）
+# 默认安装（v2、optional 模式、SkillTarget none）
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject
-# 为 v2 同时部署单一宿主发现副本
+# 可选：部署单一宿主发现副本
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile v2 -SkillTarget cursor
-# 为 v2 启用可选可移植 Stop Hook 护栏（none | codex | agy | grok | all）
+# 可选：启用 Stop Hook 护栏（none | codex | agy | grok | all）
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile v2 -StopHookTarget codex,agy
 # 显式安装冻结版 Full 或 Lite
 & ./scripts/manage.ps1 -Action Install -ProjectRoot $engrelayProject -WorkflowProfile lite -SkillTarget none
 ```
 
-检查使用隔离的完整工作树测试包；开发检出不是安装源。本机验证已在 Windows PowerShell 5.1
-与 PowerShell 7.6.10 下运行 `test-v2-workflow.ps1`、`test-workflow-profiles.ps1`、
-`test-human-doc-lifecycle.ps1`、`test-public-package.ps1`（及 PS 5.1 下的 `test-lite-state.ps1`），
-并完成一次性虚构 `v2` 演练（含独立第二会话断点 `do` 续跑与独立两轮 `review`）。后续 v2 手感修订在 Windows PowerShell 5.1.26100.9818 与 PowerShell 7.6.10 上，用一次性工作树包重跑了 `test-v2-workflow.ps1` 与 `test-workflow-profiles.ps1`，并完成双会话复用、`Next Step` 推荐卡与 `.ai/relay/CURRENT` 的虚构演练。外部宿主加载仍待实际环境确认。这次源码修订没有重写根目录 `snapshot.json`。新安装采用 v2 清单，可信 v1 Full 只在 Upgrade 转换。原 v1.9.6 管理器
-拒绝 v2；保留对应完整包、管理器和原恢复材料。Upgrade、重复 Install、SetMode
-不切换配置：明确要求切换时先保存证据、协调项目入口，再受保护卸载／安装。
-Lite 项目配置和运行态在升级／卸载后仍保留；普通包文件继续拒绝漂移。私人 Lite
-不自动 Adopt，未完成任务不自动迁移。既有入口文件基准显示 Lite 的 AGENTS.md
-静态字节少 86.3%，不代表总上下文、token 或延迟减少。单工件任务／审查记录是协议设计，
-不证明运行时遵从。第三期有界 S/M/H 与队列演练已有调用证据，结果和审查状态记录在
-源码审查历史中。本次 context/feedback 改进另有一个 S 接续和一个正常 M 实施接受独立审查；
-固定输入证据仅使用文本。这些证据不证明全宿主遵从或 token 节省。安装前核对对应完整包清单。
+> **验证边界与兼容说明**：脚本面向 Windows PowerShell 5.1 与 PowerShell 7。所有测试均使用隔离工作树包；虚构演练与静态检查不证明外部宿主加载或所有模型普遍遵循。`Upgrade`、`SetMode` 与重复 `Install` 不会隐式切换配置；既有 v2 的 9 文件（`v2.0–v2.4.1`）与 10 文件（`v2.5.0–v2.6.0`，含/不含 Hook）安装均可平滑升级。历史版本与详细变更见 [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)。
 
 ## 提供哪些功能
 

@@ -71,11 +71,15 @@ Expand-Archive -LiteralPath "$engrelayBuild/source.zip" -DestinationPath "$engre
 1.10.0+ 管理器写入 v2 清单，记录配置（`v2`、`full` 或 `lite`）、精确部署集合及 LF／UTF-8 指纹。
 未传 `-WorkflowProfile` 的新安装默认使用 `v2`，已有 `full`/`lite` 安装在升级与改模式时保留原配置。
 Full 排除 `v2/` 与 `lite/` 源子树；`v2` 位于 `payload/docs/ai-collaboration/v2/`，且 `RULES.md` +
-`skills/engrelay/SKILL.md` 受 150 行硬预算约束。开发夹具不刷新根发行 snapshot。
+`skills/engrelay/SKILL.md` 受双门禁约束（合计 `<= 14,336` 字节，单行正文 `<= 300` 字符），
+低频规则置于按需加载的 `references/` 并配套共享 `scripts/common.ps1` 与 `scripts/relay-ctl.ps1`。
+开发夹具不刷新根发行 snapshot。
 
-`scripts/test-v2-workflow.ps1 -PackageRoot <完整测试包>` 验证 `v2` 生命周期、150 行预算、只读
-`v2` `doctor.ps1`、配置/运行态保留及 `full`/`lite` 不隐式切换。既有 Full 夹具测试已显式传入
-`-WorkflowProfile full`。应在可用的 Windows PowerShell 5.1 与 PowerShell 7 下运行检查（缺少某宿主时如实报告未验证）。
+`scripts/test-v2-workflow.ps1 -PackageRoot <完整测试包>` 验证 `v2` 生命周期、字节与行长双门禁、
+协议契约完整性、只读 `v2` `doctor.ps1`、旧版 9 文件/10 文件兼容升级、配置/运行态保留及 `full`/`lite`
+不隐式切换；`scripts/test-v2-relay-ctl.ps1` 验证 `relay-ctl.ps1`、`stop-hook.ps1 -Explain` 及
+`common.ps1` 缺失 fail-open 行为。既有 Full 夹具测试已显式传入 `-WorkflowProfile full`。应在可用的
+Windows PowerShell 5.1 与 PowerShell 7 下运行检查（缺少某宿主时如实报告未验证）。
 `scripts/test-lite-state.ps1` 与 `scripts/test-workflow-profiles.ps1` 继续用于 Lite/Full 回归检查。
 
 ## 本地设置与下次对话
