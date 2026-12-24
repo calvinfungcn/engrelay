@@ -14,7 +14,7 @@
 ## 3. 独立审查与真实宿主验证（外部/独立会话门禁）
 
 - [x] 3.1 由独立于实施者的会话执行 `H` 级代码/规范/文档审查及（若产生 `BLOCKER` 修复）修复后独立验证，覆盖 `1.1`–`2.2` 全部改动与双宿主实测证据。
-- [ ] 3.2 按 `.ai/docs/engrelay-v2-e2e-verification-runbook.zh-CN.md` 在至少 2 个真实 AI 编程宿主上完成 E2E-01~05 实测并填写记录表（本仓自动化测试不替代真实宿主加载与遵循率验证）。
+- [x] 3.2 按 `.ai/docs/engrelay-v2-e2e-verification-runbook.zh-CN.md` 在至少 2 个真实 AI 编程宿主上完成 E2E-01~05 实测并填写记录表（本仓自动化测试不替代真实宿主加载与遵循率验证）。
 
 ## Workflow follow-up
 
