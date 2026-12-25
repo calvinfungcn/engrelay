@@ -8,12 +8,17 @@
 
 ### Requirement: Lean principle-driven protocol and activation boundary
 
-EngRelay v2 SHALL 提供精简规则 `docs/engrelay/RULES.md` 与单一统一 Skill `engrelay`（`docs/engrelay/skills/engrelay/SKILL.md`），二者核心规则正文合计 MUST NOT 超过 150 行。协议采用原则驱动表达，SHALL 保留 `AGENTS.md` 条件激活边界（默认 `optional`，与其它主控制器互斥，OpenSpec 为唯一权威），SHALL NOT 依赖旧版 `full` 手册。新增 v2 规则、Skill 与模板内容 SHALL 全部原创编写并遵循 MIT 许可。
+EngRelay v2 SHALL 提供分层精简协议：常驻 `docs/engrelay/RULES.md` 与 `docs/engrelay/skills/engrelay/SKILL.md` 合计 MUST NOT 超过 `14,336` 字节，且排除围栏代码块、表格行与独立 URL/引用行后单行正文 MUST NOT 超过 `300` 字符；低频细则 SHALL 按需置于 `docs/engrelay/references/` 并被常驻核心索引。拆分 SHALL 完整保留 `v2.6.0` 既有契约与 `AGENTS.md` 条件激活边界（默认 `optional`，OpenSpec 为唯一权威，不依赖 `full` 手册），全部原创遵循 MIT 许可。
 
 #### Scenario: Combined core protocol stays within 150-line budget
 
-- **WHEN** 检查规范包中的 `v2` 规则文件与 `engrelay` Skill 文件总行数
-- **THEN** 二者合计行数不超过 150 行，且不引用 `full` 手册作为前置必读
+- **WHEN** 检查规范包中的 `docs/engrelay/RULES.md` 与 `docs/engrelay/skills/engrelay/SKILL.md`（原 `<= 150` 行单门禁已被字节与单行长度双门禁取代）
+- **THEN** 二者 UTF-8 字节总和不超过 `14,336` 字节，排除代码块/表格/独立 URL 行后单行长度不超过 `300` 字符，且不引用 `full` 手册作为前置必读
+
+#### Scenario: Core protocol indexes on-demand references without losing v2.6.0 contracts
+
+- **WHEN** 对常驻核心与 `docs/engrelay/references/*.md` 合集进行契约核对
+- **THEN** `RULES.md` 与 `SKILL.md` 显式指向全部三份 `references/*.md`，且合集完整保留交审前预检与 `never pre-fill PASS`、审查后路由优先级与禁缩小聚焦、`do` 四态退出、`review proposal PASS` 路由、禁并行清单、复合任务勾选边界、正式记录白名单与链接逃逸防护及不可证明输入重开等既有契约
 
 #### Scenario: Optional mode prevents unrequested activation
 
@@ -153,7 +158,17 @@ EngRelay v2 SHALL 提供精简规则 `docs/engrelay/RULES.md` 与单一统一 Sk
 
 ### Requirement: Portable host stop-hook guardrail for explicit execution turns
 
-v2 规范包 SHALL 提供无外部虚拟环境依赖的 `docs/engrelay/scripts/stop-hook.ps1`，适配 Codex CLI、Agy 与 Grok CLI 的 `Stop` Hook。仅对显式 EngRelay `do`/`finish` 回合（含 `$engrelay`、`/engrelay` 与后置说明）在缺交接卡或同目标/同范围自指回环且无本轮目标匹配 `Checkpoint` 时最多拦截一次；`Trigger:` MUST 采用封闭白名单（`user_pause` 或非空非占位 `host_hard_limit: <signal>`），拒绝自由文本与空信号；断点鲜度按严格优先级判定（已核验身份/断点写入优先于无关编辑或 `mtime`）。跨范围交接、合法出口（含 `Command: triage`）、`triage` 回合、二次守卫、不可核验轮次及异常输入 MUST fail-open。
+v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/stop-hook.ps1`（适配 Codex、Agy、Grok 的 `Stop` Hook），并支持 `-Explain` 输出结构化诊断 JSON。仅对显式 `do`/`finish` 回合的缺交接或同目标/同范围自指回环最多拦截一次；`Trigger:` MUST 使用封闭白名单并按优先级核验断点鲜度。跨范围交接、合法出口、`triage`、二次守卫、不可核验轮次、`common.ps1` 缺失及异常输入 MUST fail-open。
+
+#### Scenario: Explain flag prints structured diagnostic decision without mutating state
+
+- **WHEN** 开发者将捕获的 Hook stdin JSON 喂给 `stop-hook.ps1 -HostFormat <codex|agy|grok> -ProjectRoot <root> -Explain`
+- **THEN** 脚本退出码为 `0`，不写入任何文件，并向 stdout 输出包含 `host`、`decision`、`stage`、`reason`、`projectRoot`、`parsedCommand`、`replyAllowsExit` 与 `checkpointFresh` 的 JSON 诊断结果
+
+#### Scenario: Missing common.ps1 still fails open cleanly
+
+- **WHEN** `docs/engrelay/scripts/common.ps1` 缺失或损坏后触发 `stop-hook.ps1`
+- **THEN** 脚本仍以退出码 `0` 严格 fail-open（Codex/Grok 不输出阻断 JSON，Agy 输出 `{}`；`-Explain` 输出 `stage: "common_load_failed"` 与 `decision: "allow"`）
 
 #### Scenario: Codex CLI explicit do turn without handoff or with self-referential loop blocks once
 
@@ -172,28 +187,28 @@ v2 规范包 SHALL 提供无外部虚拟环境依赖的 `docs/engrelay/scripts/s
 
 #### Scenario: Stale checkpoint from earlier pause blocks a new loop while fresh pause and unverifiable freshness pass
 
-- **WHEN** 目标 `wp-XX.md` 或 `finish.md` 中存在合法 `Checkpoint`，对比四种情形：（a）纯旧轮陈旧断点——后续续跑回合未写入新断点且文件修改时间早于本轮起始时间（或最新断点 `turn_id`/时间戳属更早轮次），助手却再次输出同目标/同范围自指 `Command:`；（b）混合证据陈旧断点——后续回合 `T2` 仅编辑了目标文件的标题或无关段落（因此更新了文件 `mtime` 并产生 `T2` 文件写入事件），但末尾最新 `Checkpoint` 仍携带 `T1` 的 `turn_id` 或早于 `T2` 起始的时间戳（或本轮可检查写入仅含非 `Checkpoint` 改动），助手却输出自指 `Command:`；（c）本轮 `T2` 因用户显式暂停或宿主硬限制（即使尚未产生首笔产品改动）向匹配目标写入绑定 `T2` 的新鲜 `Checkpoint`；（d）目标文件虽含 `Checkpoint` 但缺少可用断点身份、可检查写入内容与轮次时间戳导致无法核验其所属轮次
-- **THEN** 脚本按严格优先级判定（已核验断点身份 > 本轮可检查 `Checkpoint` 内容写入 > 文件 `mtime` 兜底 > 不可核验 fail-open）：情形（a）与混合证据情形（b）均由更高优先级判定为旧轮陈旧断点，无关文件写入与 `mtime` 不得覆盖该结论，MUST 执行最多一次拦截；情形（c）放行；情形（d）严格 fail-open 放行
+- **WHEN** 目标 `wp-XX.md` 或 `finish.md` 中存在合法 `Checkpoint`，对比旧轮陈旧断点、混合证据陈旧断点、本轮新鲜暂停与不可核验轮次四种情形
+- **THEN** 脚本按严格优先级判定（已核验断点身份 > 本轮可检查 `Checkpoint` 内容写入 > 文件 `mtime` 兜底 > 不可核验 fail-open）：陈旧情形最多拦截一次；本轮新鲜合法触发放行；不可核验 fail-open 放行
 
 #### Scenario: Scoped finish handoff to unscoped finish passes while same-scope finish loop blocks once
 
-- **WHEN** 显式回合执行 `finish A scope: section 3` 并在第 3 节闭合后输出 `Command: finish A`（或 `Command: finish A scope: section 4`）以交接剩余本地工作；对比无本轮新鲜 `Checkpoint` 时 `finish A scope: section 3` 输出 `Command: finish A scope: section 3` 或无聚焦 `finish A` 输出 `Command: finish A`
-- **THEN** 脚本比较规范化解析后的 `(mode, change-id, scope)`：跨范围交接（`finish A scope: section 3` → `Command: finish A` 或不同 `<selector>`）MUST 直接放行；同变更且同范围的自指回环 MUST 最多拦截一次
+- **WHEN** 显式回合执行 `finish A scope: section 3` 并输出 `Command: finish A`（或不同 `<selector>`）；对比无本轮新鲜 `Checkpoint` 时同变更同范围自指回环
+- **THEN** 跨范围交接直接放行；同变更且同范围自指回环最多拦截一次
 
 #### Scenario: Structured Trigger prefix allowlist replaces free-text semantics
 
-- **WHEN** 本轮 `do` 或 `finish` 目标 `wp-XX.md` / `finish.md` 的最新 `Checkpoint` 携带匹配本轮的 `turn_id`，对比以下输入：（a）结构化合法前缀 `Trigger: user_pause`、`Trigger: user_pause: explicit pause before first edit`、`Trigger: user_pause | 用户要求暂停，未收到任何宿主硬限制信号`、`Trigger: host_hard_limit: HTTP 429 quota exceeded` 或 `Trigger: host_hard_limit | 触发 429 限流`；（b）无前缀自由散文、带修饰语否定句、主观额度估计（如 `ordinary research`、`explicit user pause`、`未收到任何宿主硬限制信号`、`未收到任何用户暂停指令`、`我估计额度耗尽，未收到任何硬限制信号`）、缺失 `Trigger:` 行、错误前缀或空/占位 `host_hard_limit` 信号
-- **THEN** 情形（a）作为合法触发放行；情形（b）一律视为无合法断点，对同目标/同范围自指回环执行最多一次拦截
+- **WHEN** 最新 `Checkpoint` 携带匹配本轮的 `turn_id` 并分别包含合法结构化前缀或自由散文/否定句/空信号
+- **THEN** 结构化合法前缀（`user_pause` 或非空非占位 `host_hard_limit: <signal>`，支持 `:` 或 `|`）放行；其余一律拦截
 
 #### Scenario: Stop hook allows Command: triage handoff and ignores triage turns
 
-- **WHEN** 显式 `do` 或 `finish` 回合输出合法交接 `Command: triage <change-id> target: change`（或 `Command: triage <change-id>`），或用户直接运行 `$engrelay triage <change-id> target: change` / `/engrelay triage <change-id>`
-- **THEN** `stop-hook.ps1` 均直接放行（Codex/Grok 静默退出 `0`，Agy 输出 `{}`），绝不误拦 Orchestrator 分诊交接或 `triage` 回合
+- **WHEN** 显式 `do` 或 `finish` 回合输出 `Command: triage ...`，或用户直接运行 `triage` 回合
+- **THEN** `stop-hook.ps1` 直接放行
 
 #### Scenario: Legitimate exits, valid checkpoints, non-EngRelay turns, and malformed input fail open
 
-- **WHEN** 回复包含 `Command: Wait`、`Command: review ...`、`Command: triage ...`、`Command: none`、`BLOCKED`、`NEEDS_CONTEXT`、绑定本轮且匹配目标并携带结构化 `Trigger:` 前缀（`user_pause` 或非空非占位 `host_hard_limit: <signal>`）的合法 `Checkpoint`（含首笔产品改动前），或回合不是显式 EngRelay `do`/`finish`，或输入 JSON/transcript 缺失损坏或无法核验断点轮次
-- **THEN** 脚本不输出拦截指令（Codex/Grok 静默退出 `0`，Agy 输出 `{}`），绝不形成死循环或阻塞普通会话
+- **WHEN** 回复含合法非回环出口、`BLOCKED`/`NEEDS_CONTEXT`、新鲜合法 `Checkpoint`，或回合为非 EngRelay/损坏输入
+- **THEN** 脚本不输出拦截指令（Codex/Grok 退出 `0` 无阻断，Agy 输出 `{}`）
 
 ### Requirement: Read-only environment and hook diagnostics in doctor
 
@@ -637,3 +652,27 @@ EngRelay v2 SHALL 提供 `triage [<change-id>] [target: proposal|change|<WP-XX>]
 
 - **WHEN** 某提案要求自动化脚本通过正则表达式判断自由中英文自然语言文本的正负语义或主观意图
 - **THEN** `review proposal` 在首轮即 MUST 指出该规则不可有限验证且存在实施期打地鼠风险，标为 `[~] blocked`（`failure_class: design`）并输出唯一 `Command: triage <change-id> target: proposal`（不走预算内 `fix proposal`，亦不输出 `Wait`），建议改为封闭结构化枚举/前缀或明确移交人工/独立审查把关
+
+### Requirement: Deterministic v2 state helper (relay-ctl.ps1)
+
+v2 规范包 SHALL 提供与 `doctor.ps1`、`stop-hook.ps1` 共享 `docs/engrelay/scripts/common.ps1` 的零外部依赖工具 `docs/engrelay/scripts/relay-ctl.ps1`（兼容 Windows PowerShell 5.1 与 PowerShell 7），提供四个可选原子子命令：`resolve`、`sync-board`、`checkpoint` 与 `validate-card`，用于减少手工 Markdown 编辑漂移且不替代“文件系统即状态”的透明契约。
+
+#### Scenario: resolve handles explicit, CURRENT, and fallback while failing closed on corrupt CURRENT or reparse points
+
+- **WHEN** 调用 `relay-ctl.ps1 -Action resolve` 处理有效显式 `-ChangeId`、有效 `.ai/relay/CURRENT`、缺失或失效但候选唯一的 `CURRENT`、多候选歧义、未知裸 ID（如 `WP-01`）、损坏的 `CURRENT`（如 `../escape` 或多行）或候选目录含重解析点/junction
+- **THEN** 有效显式/指针/唯一失效回退返回退出码 `0` 与 JSON；未知 ID、多候选歧义、损坏 `CURRENT`（`status: "invalid_current"`）及重解析点/junction 一律退出码 `1` 并 Fail-Closed 拒绝，不静默回退
+
+#### Scenario: sync-board updates Markdown table safely, validates 100 percent weights, and appends ledger chronologically
+
+- **WHEN** 调用 `relay-ctl.ps1 -Action sync-board` 更新指定 WP 的 `Status`（含表格单元格含反引号包裹 `|` 的情形，如 `` `S|M` ``）及可选 `-LedgerNote`
+- **THEN** 脚本按表头动态定位 `Weight`/`占比` 与 `Status`/`状态` 列，校验整数权重之和等于 `100%`，同步更新对应 Mermaid 节点标记与顶部 `Progress` 百分比，并在 `Progress Ledger` 小节内替换 `(none yet)` 或按时间顺序追加新条目（拒绝内嵌换行）
+
+#### Scenario: checkpoint enforces active anchor, trigger allowlist, and true 15-line cap
+
+- **WHEN** 调用 `relay-ctl.ps1 -Action checkpoint` 传入无效 `Trigger`、不存在的 `<change-id>` 锚点、内嵌换行的控制字段或超过 15 个真实序列化行的 `-Done`/`-Remaining`/`-NextStep`
+- **THEN** 脚本一律退出码 `1` 且零写入；仅当活动锚点存在、`Trigger` 符合封闭白名单且序列化后的完整 `## Checkpoint` 块不超过 15 行时追加落盘并返回退出码 `0`
+
+#### Scenario: validate-card validates five-line Next Step card, Command grammar, and Wait option pairing
+
+- **WHEN** 调用 `relay-ctl.ps1 -Action validate-card` 校验标准 5 行卡片、带 1–3 条编号选项的合法 `Command: Wait` 卡片、缺选项的 `Command: Wait` 卡片、非 `Wait` 却携带编号选项的卡片或含非法 `Command:` 语法的卡片
+- **THEN** 合法标准 5 行卡与带 1–3 编号选项的合法 `Wait` 卡返回退出码 `0`；其余均返回退出码 `1` 并指出具体校验错误

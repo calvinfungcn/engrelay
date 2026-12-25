@@ -24,12 +24,22 @@
 
 ### Requirement: Profile-specific deployment from one complete package
 
-发行 SHALL 使用统一版本与完整 snapshot；安装校验完整来源后仅部署所选配置集合。`v2` SHALL 部署 `docs/engrelay/`（含 `scripts/stop-hook.ps1`）、`docs/engrelay.config.md` 与精简入口，支持 `SkillTarget=none` 及单一宿主发现目标，并支持显式可选 `-StopHookTarget`（默认 `none`，可组合 `codex`、`agy`、`grok` 或 `all`），SHALL NOT 安装 `full` 或 `lite` 专属文件。`full` 与 `lite` SHALL 拒绝非 `none` 的 `-StopHookTarget`。
+发行 SHALL 使用统一版本与完整 snapshot；安装校验完整来源后仅部署所选配置集合。`v2` SHALL 部署 `docs/engrelay/` 15 文件集合（含 `references/*.md`、`scripts/common.ps1`、`scripts/relay-ctl.ps1` 与 `scripts/stop-hook.ps1`）、`docs/engrelay.config.md` 与精简入口，支持 `SkillTarget` 与可选 `-StopHookTarget`（默认 `none`），SHALL NOT 安装 `full`/`lite` 文件。管理器 SHALL 兼容升级旧版 10 文件（`v2.5.0–v2.6.0`，含/不含 Hook）与 9 文件（无 `stop-hook.ps1`）布局并拒绝篡改指纹；`full`/`lite` SHALL 拒绝非 `none` Hook。
 
 #### Scenario: A complete package installs v2
 
 - **WHEN** 完整可信包以 `v2` 配置（显式或默认）安装到空白夹具
-- **THEN** 目标包含 `docs/engrelay/` 规定集合（含 `RULES.md`、`skills/engrelay/SKILL.md`、模板、`doctor.ps1`、`scripts/stop-hook.ps1`）、`docs/engrelay.config.md` 与精简受管入口，默认不创建任何宿主 `hooks.json`，不混入 `full` 手册、七个 Skill 或 `lite` 文件
+- **THEN** 目标包含 `docs/engrelay/` 规定 15 文件集合（含 `RULES.md`、`skills/engrelay/SKILL.md`、`references/*.md`、模板、`scripts/common.ps1`、`scripts/doctor.ps1`、`scripts/stop-hook.ps1`、`scripts/relay-ctl.ps1`）、`docs/engrelay.config.md` 与精简受管入口，默认不创建任何宿主 `hooks.json`，不混入 `full` 手册、七个 Skill 或 `lite` 文件
+
+#### Scenario: Prior v2.5.0 and v2.6.0 10-file installs upgrade cleanly with or without stop hooks
+
+- **WHEN** 已有受官方管理的 `v2.5.0–v2.6.0` 项目（10 文件布局，分别为未启用 Hook 或已启用 `-StopHookTarget codex,agy` 且包含用户自定义 Hook、项目配置与 `.ai/relay/` 运行态）使用新包执行 `CheckVersion`、`Status` 与 `Upgrade`
+- **THEN** `CheckVersion` 报告 `upgrade=available`，`Status` 与 `Upgrade` 正常通过，升级补齐 `scripts/common.ps1`、`scripts/relay-ctl.ps1` 与 `references/*.md`，完整保留 `docs/engrelay.config.md`、`.ai/relay/`、`stopHookTargets` 与用户自定义 Hook，且升级后 `doctor.ps1` 退出码为 `0`
+
+#### Scenario: Prior v2.0 to v2.4.1 9-file installs without stop-hook.ps1 upgrade cleanly
+
+- **WHEN** 已有受官方管理的旧版 9 文件 `v2` 项目（无 `stop-hook.ps1` 与 `stopHookTargets`）使用新包执行 `CheckVersion` 与 `Upgrade`
+- **THEN** `CheckVersion` 报告 `upgrade=available`，`Upgrade` 补齐 `stop-hook.ps1`、`common.ps1`、`relay-ctl.ps1` 与 `references/*.md`，且升级后 `doctor.ps1` 退出码为 `0`；被篡改的旧布局指纹仍被严格拒绝且零写入
 
 #### Scenario: v2 deploys unified Skill to selected host target
 
@@ -58,7 +68,7 @@
 
 #### Scenario: Package file outside the selected profile is missing
 
-- **WHEN** 来源包缺少 snapshot 列明的 `full` 或 `lite` 文件，而操作者只请求 `v2`（或任一配置）
+- **WHEN** 来源包缺少 snapshot 列明的 `full`、`lite` 或 `v2` 文件，而操作者只请求任一配置
 - **THEN** 仍拒绝来源不完整，不能把配置投影当作跳过完整性检查的授权
 
 #### Scenario: Unsupported Lite discovery target

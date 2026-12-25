@@ -4,6 +4,14 @@
 
 ## 未发布
 
+## 2.7.0 — 2026-12-25
+
+- EngRelay v2 协议分层瘦身（`slim-v2-protocol-and-add-relay-ctl`）：将低频细则拆入按需加载的 `docs/engrelay/references/{triage-protocol.md,change-review-and-archive.md,edge-cases.md}`，以字节与单行长度双门禁（`RULES.md` + `SKILL.md <= 14,336` 字节且正文单行 `<= 300` 字符；实测 `12,391/14,336` 字节、`92/300` 字符）取代原 150 行单门禁，完整保留 `v2.6.0` 既有契约。
+- 新增零依赖状态辅助脚本 `docs/engrelay/scripts/relay-ctl.ps1`（`resolve`、`sync-board`、`checkpoint`、`validate-card`）、共享基础库 `docs/engrelay/scripts/common.ps1` 及只读诊断开关 `stop-hook.ps1 -Explain`（`common.ps1` 缺失或损坏时仍严格 fail-open）。
+- v2 部署集合扩展为 15 个受管文件，`scripts/manage.ps1` 平滑兼容旧版 9 文件（`v2.0–v2.4.1`）与 10 文件（`v2.5.0–v2.6.0`，含/不含 `-StopHookTarget`）布局升级并继续拒绝篡改指纹。
+- 重构根目录 `README.md` / `README.zh-CN.md` 首屏为 3 步最小闭环并同步双语 v2 与维护文档。
+- 验证：独立 H 级审查通过（Round 2 及任务 3.2 真实宿主 E2E 证据复核）；Windows PowerShell 5.1 与 PowerShell 7.5.13 均通过 `test-v2-relay-ctl.ps1`（39 项断言）、`test-v2-workflow.ps1`（507 项检查）、`test-workflow-profiles.ps1`（32 项检查）及真实 `v2.6.0`（`9923836`）升级矩阵；脱敏 E2E-01–05 实测记录覆盖 4 个真实 AI 编程宿主（Grok CLI、Cursor、Agy CLI、Codex CLI）。最终干净发行包命令、哈希与限制见[发行验证记录](docs/reviews/slim-v2-protocol-and-add-relay-ctl/release.md)。
+
 ## 2.6.0 — 2026-12-22
 
 - 收紧 v2 零改动早退回环，并要求将无法恢复的本地工具或执行策略阻塞明确报告为可操作的 Wait。

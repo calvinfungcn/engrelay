@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 2.7.0 — 2026-12-25
+
+- Layered EngRelay v2 protocol (`slim-v2-protocol-and-add-relay-ctl`): splits low-frequency rules into on-demand `docs/engrelay/references/{triage-protocol.md,change-review-and-archive.md,edge-cases.md}` and replaces the 150-line budget with a dual budget (`RULES.md` + `SKILL.md` `<= 14,336` bytes and prose lines `<= 300` chars; `12,391/14,336` B, `92/300` chars) while preserving all `v2.6.0` behavioral contracts.
+- Adds zero-dependency `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`), shared `docs/engrelay/scripts/common.ps1`, and read-only `stop-hook.ps1 -Explain` diagnostics (with `common.ps1` missing/corrupt fail-open).
+- Extends the v2 deployment set to 15 managed files and supports seamless `Upgrade` / `Status` / `Uninstall` from legacy 9-file (`v2.0–v2.4.1`) and 10-file (`v2.5.0–v2.6.0`, with or without `-StopHookTarget`) layouts while rejecting tampered fingerprints.
+- Refactors root `README.md` / `README.zh-CN.md` top fold to a 3-step minimal loop and synchronizes bilingual v2/development docs.
+- Verification: independent H review passed (Round 2 + task 3.2 real-host E2E evidence review); Windows PowerShell 5.1 and PowerShell 7.5.13 passed `test-v2-relay-ctl.ps1` (39 assertions), `test-v2-workflow.ps1` (507 checks), `test-workflow-profiles.ps1` (32 checks), and real `v2.6.0` (`9923836`) upgrade matrices; desensitized E2E-01–05 records covered four real AI coding hosts (Grok CLI, Cursor, Agy CLI, Codex CLI). Final clean-package commands, hashes and limits are recorded in [release verification](docs/reviews/slim-v2-protocol-and-add-relay-ctl/release.md).
+
 ## 2.6.0 — 2026-12-22
 
 - Hardens the v2 relay against zero-edit early-stop loops and requires unrecoverable local tool or execution-policy blocks to be surfaced as actionable waits.

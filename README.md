@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.6.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT License](LICENSE)
+**Version 2.7.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default)
 
@@ -187,8 +187,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.6.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.6.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.7.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.7.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 

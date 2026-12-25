@@ -8,7 +8,7 @@ EngRelay 取自 Engineering + Relay，意为工程接力。它为已有代码库
 Agent 提供角色提示词、任务和交接模板、按风险引入的独立审查，以及检查交付
 证据的工具。
 
-**版本 2.6.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.6.0) · [MIT 许可证](LICENSE)
+**版本 2.7.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.0) · [MIT 许可证](LICENSE)
 
 ## 工作流配置（默认 v2）
 
@@ -131,7 +131,7 @@ plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
 使用可信完整包，放在业务项目以外的独立目录。先备份目标项目规则，读取其
 现有 Agent 指令。新项目示例：
 
-从发行页面下载 `engrelay-2.6.0.zip`，解压后进入 `engrelay-2.6.0` 目录执行命令。
+从发行页面下载 `engrelay-2.7.0.zip`，解压后进入 `engrelay-2.7.0` 目录执行命令。
 保留完整包原样；额外工具文件或字节修改会使它与清单不匹配。仓库源码仅在
 实际文件集合和字节与 `snapshot.json` 完全一致时，也可作为安装源。
 
