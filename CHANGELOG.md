@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 2.7.1 — 2026-12-28
+
+- Refines EngRelay v2 last-WP `finish` vs `do` routing: when `>= 2` unfinished WPs remain (serial chains included), or when the single remaining ready WP is unstarted (`[ ] todo`) and sized `M`/`L` or carries an `M`/`H`/explicit review gate, `Next Step` recommends `do <change-id> <WP-XX>` (`Alternate: finish <change-id>` for a single remaining WP); `finish <change-id>` is primary only when that single remaining ready WP is already `[~] in_progress` or a small empty-gate `S` (`XS`/`S`) closeout.
+- Enforces continuous local-first execution in `do`/`finish` (including same-session follow-up turns): complete all local code, builds, and isolated tests before live-server or manual-restart runtime smoke checks (e.g., IIS Express), never stop after status checks or partial config edits, never use `DONE_WITH_CONCERNS` for partial unfinished local work, and always end with the 5-line `Next Step` card.
+- Persists in-session `product` `(a)` owner dispositions from review sessions to `.ai/relay/<change-id>/` and `board.md` `Progress Ledger` (without editing product code or creating a new `board.md`, and warning explicitly if a read-only sandbox blocks writes) while keeping `design` (`triage`), `harness` (`Wait`), and ordinary confirmations strictly isolated.
+- Synchronizes `openspec/specs/engrelay-v2-relay/spec.md`, bilingual `README` / v2 docs / `templates/wp.md`, and adds deterministic routing and persisted `(a)` isolation assertions to `scripts/test-v2-workflow.ps1` while staying within the core protocol byte/line budget (`RULES.md` + `SKILL.md` = `13,822/14,336` B, max line `92/300` chars).
+- Verification: clean-package packaging, integrity, BOM, and `test-public-package.ps1` checks recorded in [release verification](docs/reviews/v2.7.1/release.md).
+
 ## 2.7.0 — 2026-12-25
 
 - Layered EngRelay v2 protocol (`slim-v2-protocol-and-add-relay-ctl`): splits low-frequency rules into on-demand `docs/engrelay/references/{triage-protocol.md,change-review-and-archive.md,edge-cases.md}` and replaces the 150-line budget with a dual budget (`RULES.md` + `SKILL.md` `<= 14,336` bytes and prose lines `<= 300` chars; `12,391/14,336` B, `92/300` chars) while preserving all `v2.6.0` behavioral contracts.

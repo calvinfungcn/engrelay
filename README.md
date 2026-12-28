@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.7.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.0) · [MIT License](LICENSE)
+**Version 2.7.1** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.1) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default)
 
@@ -187,8 +187,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.7.0.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.7.0` directory. Keep that complete package unchanged;
+Download `engrelay-2.7.1.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.7.1` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 
@@ -320,6 +320,7 @@ Common tips:
 - **Checkpoint vs `Wait`**: `Checkpoint` resumes with `do`/`finish` and never triggers review (explicit user pause or a recorded host hard-limit signal only). Same-repo contract fixture updates stay in the current WP. A true upstream production defect on an already `[x] done` WP routes to `finish <change-id>`. Every `Command: Wait` lists 1–3 numbered actionable options immediately before the card, and `Gate` names the single blocker, instead of a self-referential `finish`/`do`.
 - **`failure_class: design` & Orchestrator `triage`**: Every `BLOCKER` states finite, objectively verifiable pass criteria. `review proposal` flags unbounded free-text/blacklist regex rules in Round 1. In WP, proposal, or change reviews, `design` blocks (Round-1 unverifiable/unclosed contract or Round-2/same-signature break) take priority → unique `Command: triage <change-id> target: <WP-XX|proposal|change>`. `triage` Phase 1 is read-only (`## Triage` with `Triage-ID` + Options A/B + `Wait`); Phase 2 revises OpenSpec (and existing `board.md`, never creating one for direct `finish`, never editing product code) only after matching `Triage-ID` sign-off, retaining history and granting one single-use cross-lane fix + re-review budget. Plain `(a)` never substitutes for `design` sign-off or verified `harness` recovery. `stop-hook.ps1` allows `Command: triage` handoffs and ignores `triage` turns.
 - **Lessons (`docs/solutions/`)**: capture pitfalls ad-hoc in plain language (`"Record this fix in docs/solutions/<topic>.md"`); future `plan` runs read it automatically.
+- **Last-WP `finish` vs `do`, continuous `finish`, & persisted `(a)`**: When `>= 2` unfinished WPs remain (serial chains included), or when the single remaining ready WP is unstarted (`[ ] todo`) and sized `M`/`L` or carries an `M`/`H`/explicit review gate, `Next Step` recommends `do <change-id> <WP-XX>` (`Alternate: finish <change-id>` for a single remaining WP); `finish <change-id>` is recommended as primary only when that single remaining ready WP is already `[~] in_progress` or a small empty-gate `S` (`XS`/`S`) closeout. `finish` executes all remaining local code and tests continuously rather than stopping after status checks, smoke probes, or partial config edits. `do`/`finish` run all local code, builds, and isolated tests before live-server or manual-restart runtime smoke checks (e.g., IIS Express), never use `DONE_WITH_CONCERNS` for partial unfinished local work, and continue coding plus emit the 5-line `Next Step` card on same-session follow-up turns. Review sessions receiving in-session `product` `(a)` persist an unconsumed `## Recovery / Owner disposition` to `.ai/relay/<change-id>/` + `board.md` `Progress Ledger` and route `do`/`fix` so execution lanes resume without double-prompting (or warn if a read-only sandbox blocked persistence).
 
 Both reviews write their reports and may update the active pointer. Only `review change PASS` also closes fully satisfied tasks, updates the board, and may sync an explicitly required `docs/reviews/<change-id>/` index and round (scope, inputs, verdict, verification summary, evidence references, and open items) before choosing `none`, `Wait`, or a scoped `finish` from what remains. Reviewers never edit product files, tests, configuration, proposals, designs or specs. `fix proposal` revises only `openspec/changes/<change-id>/*`, and `fix change` fixes confirmed defects, runs targeted checks, and never commits, archives, or releases. A fix is refused with zero writes when the report is missing, already `PASS`, or blocked without recorded authorization.
 

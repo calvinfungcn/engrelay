@@ -46,8 +46,10 @@ and task authority. Optional `docs/engrelay.config.md` supplies project commands
 4. Write one-line `.ai/relay/CURRENT` for the locked `<change-id>`.
 
 ### `do <change-id> <WP-XX>`
-1. Read `board.md`, any existing `wp-XX.md` checkpoint, and matching recovery
-   auth if resuming a blocked WP.
+1. Read `board.md` (`Progress Ledger`), `wp-XX.md`, and latest review. If
+   `product` `[~] blocked` has unconsumed persisted `(a)` newer than the last
+   consumed verdict (or `triage` Phase-2 / verified `harness`), proceed
+   immediately without re-asking the owner.
 2. Work continuously within WP scope and `Global Constraints`.
    If actual risk exceeds plan, raise WP risk and refresh the review gate
    immediately; never self-close via `DONE_WITH_CONCERNS`.
@@ -56,13 +58,17 @@ and task authority. Optional `docs/engrelay.config.md` supplies project commands
    and top `Progress` %.
 4. Write a `<= 60`-line summary to `.ai/relay/<change-id>/wp-XX.md`
    (status `DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED`, actual diff scope,
-   commands run, input match, risks). On `BLOCKED`, change strategy (add context,
-   upgrade tier, split, or escalate) — never blind-retry. On true `NEEDS_CONTEXT`
-   or missing prerequisite, list 1–3 numbered options and emit `Command: Wait`.
+   commands run, input match, risks). Never use `DONE_WITH_CONCERNS` (or an
+   incomplete summary) for partial unfinished local work — only for completed
+   local work with residual risk/`⚠️`. On `BLOCKED`, change strategy — never
+   blind-retry. On true `NEEDS_CONTEXT` or missing prerequisite, list 1–3
+   numbered options and emit `Command: Wait`.
 
 ### `finish [<change-id>] [scope: <selector>]`
-1. Works with `board.md` (remaining tasks + cross-WP fixes) or directly without
-   `plan` (keeping §1 `H` risk floor).
+1. Works with `board.md` or without `plan` (§1 `H` floor). Implement & test
+   all local code continuously — never stop after status checks,
+   smoke probes, or partial config edits with self-ref `Command: finish`
+   (log external gaps as `⚠️` and keep coding).
 2. Write a `<= 60`-line summary to `.ai/relay/<change-id>/finish.md`.
 3. Direct-close only satisfied empty-gate (`S`) acceptance.
    Never count unrun external/on-site checks as passed.
@@ -86,13 +92,22 @@ and task authority. Optional `docs/engrelay.config.md` supplies project commands
 4. `PASS` with `⚠️` is allowed only if `⚠️` does not block this WP's acceptance
    and maps to a named downstream WP.
 5. **Write allowlist**: Write only `.ai/relay/<change-id>/`, allowed `CURRENT`,
-   and `tasks.md` when mapped acceptance is fully satisfied.
-   Never modify product source, config, or tests (including after `FIX REQUIRED` or `(a)`).
+   and `tasks.md` when satisfied. Never edit product, config, or tests (incl.
+   after `FIX REQUIRED` or `(a)`). On in-session `product` `(a)`, persist
+   unconsumed `## Recovery / Owner disposition` (scope, 1+1, history kept) to
+   `wp-XX.md` (+ separate `review-wp-XX*.md`) & `board.md` `Progress Ledger`;
+   route `do <change-id> <WP-XX>` (if read-only sandbox blocks writes, warn to
+   re-state `(a)` in fixer).
 
 ## 3. Anti-Premature Exit & Checkpoints
 
 - While local source, DDL, OpenSpec, or isolated tests can derive and verify
-  implementation, `do`/`finish` **must keep coding and testing** in this session.
+  implementation, `do`/`finish` (including same-session follow-up turns)
+  **must keep coding and testing** in this session and still end with the
+  5-line `Next Step` card.
+- **Local-first before live-server checks**: Finish all local code, builds,
+  and isolated tests before live-server or manual-restart runtime smoke
+  checks (e.g., IIS Express); if unavailable mid-work, log `⚠️` and keep coding.
 - Absent an explicit user pause or verifiable host hard-limit signal,
   **both** a zero-edit `Checkpoint` and a zero-edit verbal status summary
   with a self-referential `Command` are forbidden.
@@ -136,8 +151,12 @@ Key routing rules:
   default): all closed → `none`; external-only → `Wait`; unclosed focus keeps
   `finish <change-id> scope: <selector>` verbatim (do not narrow); otherwise
   one locatable local item uses scoped `finish` and multiple use `finish <change-id>`.
-- Otherwise, when `board.md` has exactly 1 remaining ready unblocked WP,
-  default `Command` is `finish <change-id>` (`Alternate: do <change-id> <WP-XX>`).
+- Otherwise, with `>= 2` unfinished WPs (even 1 ready in a serial dependency chain),
+  route `Command: do <change-id> <WP-XX>` (`Alternate`: other ready WP/`none`).
+  With exactly 1 unfinished WP remaining and it is ready and unblocked: if
+  unstarted (`[ ] todo`) and (sized `M`/`L` or `M`/`H`/explicit gate), route
+  `do <change-id> <WP-XX>` (`Alternate: finish <change-id>`); else (`[~] in_progress`
+  or small empty-gate `S`) route `finish <change-id>` (`Alternate: do <change-id> <WP-XX>`).
 - Review priority: `design` block → `triage`; in-budget `product` → `do`/`fix`;
   unauthorized `product` or unverified `harness` block → `Wait`.
 - Any `Command: Wait` must list **1–3 numbered actionable options** immediately

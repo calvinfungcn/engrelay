@@ -4,6 +4,14 @@
 
 ## 未发布
 
+## 2.7.1 — 2026-12-28
+
+- 优化 EngRelay v2 末包 `finish` 与 `do` 分流规则：当仍有 `>= 2` 个未完成 WP（含串行链），或唯一剩余就绪 WP 尚未动工（`[ ] todo`）且体量为 `M`/`L` 或含 `M`/`H`/显式审查门禁时，主荐 `do <change-id> <WP-XX>`（单末包时 `Alternate: finish <change-id>`）；仅当唯一剩余就绪 WP 已处于 `[~] in_progress` 或属小体量空门禁 `S`（`XS`/`S`）收口时才主荐 `finish <change-id>`。
+- 强化 `do`/`finish`（含同会话续轮）本地优先与连续执行：先完成全部本机代码、构建与隔离测试再运行依赖活服务或人工重启的冒烟检查（如 IIS Express），严禁只做状态检查或局部配置编辑后早退，严禁以 `DONE_WITH_CONCERNS` 汇报半成品进度，且续轮末尾仍须输出 5 行 `Next Step` 卡。
+- 完善审查会话 `product` `(a)` 授权持久化：审查会话绝不改代码，仅在负责人针对 `product`/两轮上限阻塞明确授予 `(a)` 时将未消费的 `## Recovery / Owner disposition` 持久化至 `.ai/relay/<change-id>/` 及已有 `board.md` `Progress Ledger` 并路由修复车道（只读沙箱写不进去时显式警告），同时保持 `design`（`triage`）、`harness`（`Wait`）与普通确认严格隔离。
+- 同步更新 `openspec/specs/engrelay-v2-relay/spec.md`、双语 `README` / v2 文档 / `templates/wp.md`，并在 `scripts/test-v2-workflow.ps1` 新增确定性路由与 `(a)` 隔离断言；常驻核心协议保持在字节与行长预算内（`RULES.md` + `SKILL.md` 合计 `13,822/14,336` 字节，最长行 `92/300` 字符）。
+- 验证：最终干净发行包打包、完整性、BOM 与 `test-public-package.ps1` 检查记录见[发行验证记录](docs/reviews/v2.7.1/release.md)。
+
 ## 2.7.0 — 2026-12-25
 
 - EngRelay v2 协议分层瘦身（`slim-v2-protocol-and-add-relay-ctl`）：将低频细则拆入按需加载的 `docs/engrelay/references/{triage-protocol.md,change-review-and-archive.md,edge-cases.md}`，以字节与单行长度双门禁（`RULES.md` + `SKILL.md <= 14,336` 字节且正文单行 `<= 300` 字符；实测 `12,391/14,336` 字节、`92/300` 字符）取代原 150 行单门禁，完整保留 `v2.6.0` 既有契约。

@@ -21,13 +21,13 @@ Load this reference when running `review proposal`, `fix proposal`, `review chan
 - **`review proposal`**:
   - Check finite verifiability of automated rules (unbounded free-text/blacklist regexes → Round-1 `[~] blocked`, `failure_class: design`, unique `triage <change-id> target: proposal`, suggesting closed structured enums/fields or manual review).
   - Prompt splitting of independently acceptable duties (verification, formal record, substantive revision, external evidence) without rewriting approved tasks, splitting Weight, or ticking composite tasks early.
-  - `review proposal` writes only `review-proposal.md` and allowed `CURRENT`.
+  - `review proposal` writes only `review-proposal.md` and allowed `CURRENT`, plus appending a single `Progress Ledger` disposition line to an existing `board.md` strictly when recording an explicit in-session `product` `(a)`/`(b)`/`(c)` disposition (never creating `board.md` or modifying product source, config, tests, OpenSpec, or `docs/reviews/<change-id>/`).
   - On `review proposal PASS`, set `Command: plan <change-id>` and `Alternate: finish <change-id>`.
 - **`review change`**:
   - Writes `review-change.md` and allowed `CURRENT`.
   - On `PASS` only, directly ticks fully satisfied `tasks.md` items and refreshes `board.md` (`Progress Ledger`, WP table `Status`, affected Mermaid node line, and actual top `Progress` % — never forcing `100%` or ticking `⚠️`/out-of-scope items).
   - On `PASS` only, if the active change explicitly requires a formal record under `docs/reviews/<change-id>/`, sync it using Section 3 below first, close only satisfied items, and route by remainder (this overrides the last-ready-WP default; unclosed focus keeps `finish <change-id> scope: <selector>` verbatim — do not narrow).
-- **Neither review mode** may ever edit product source, config, tests, or `proposal`/`design`/`specs`, including after `FIX REQUIRED`, `[~] blocked`, or in-session `(a)`.
+- **Neither review mode** may ever edit product source, config, tests, or `proposal`/`design`/`specs`, including after `FIX REQUIRED`, `[~] blocked`, or in-session `(a)`. Only on explicit in-session `product` `(a)` for a `product`/ceiling block (never ordinary confirmation, direct-edit requests, or plain `(a)` on `design`/`harness` blocks), review modes stay strictly read-only on product/config/tests/OpenSpec/`docs/reviews/<change-id>/`, **MUST append** an unconsumed `## Recovery / Owner disposition` to `review-proposal.md` / `review-change.md` (plus appending a matching `Progress Ledger` line to `board.md` if it already exists, for both `review proposal` and `review change` — never creating `board.md`) retaining cumulative history, and route `Command: fix proposal <change-id>` / `Command: fix change <change-id>` (or warn explicitly if a read-only sandbox blocked persistence so the owner re-states `(a)` in the fixer session).
 - **`fix proposal`**: Revises only `openspec/changes/<change-id>/*` and appends feedback; never edits product code. Hand off to the original independent proposal review session with `Command: review proposal <change-id>` and `Alternate: none`; recheck blockers and conflicts introduced by revisions.
 - **`fix change`**: Fixes only confirmed defects in product, test, or config files, runs targeted checks, updates affected docs and `tasks.md` only when mapped acceptance is satisfied, and appends feedback. Never writes `board.md`, commits, archives, or releases. Hand off to independent change review with `Command: review change <change-id>` and `Alternate: none` for fresh review of the fixes and regression surface.
 
@@ -60,7 +60,7 @@ Only `review change PASS` may write this archive, and only when the active chang
 - Missing report → stop and name the corresponding `review` command.
 - Last round `PASS` without open items → stop (`plan` for proposal; `none` or remaining local `finish` for change).
 - Block admission must match `failure_class`:
-  - `product` needs `(a)`.
+  - `product` needs `(a)` (accepts an unconsumed persisted `product` `(a)` in `review-*.md` / `board.md` newer than the latest consumed verdict directly without re-asking the owner, or an explicit in-session `product` `(a)`).
   - `harness` needs verified environment recovery.
   - `design` needs unconsumed `triage` Phase-2 `## Recovery / Owner disposition` (plain `(a)` refused; consumed `triage` budget never replays).
 - A refused fix writes zero bytes (including `CURRENT`).

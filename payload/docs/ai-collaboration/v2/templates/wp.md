@@ -2,7 +2,7 @@
 
 ## Execution Summary (<= 60 lines)
 
-- **Exit status**: `DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED`
+- **Exit status**: `DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED` (`DONE_WITH_CONCERNS` is for completed local work with residual risk/`⚠️` only — never partial unfinished local work)
 - **Producer**: `<platform / model family & session>`
 - **Risk check**: `<unchanged: S|M|H | escalated to M|H (reason)>`
 - **Repo & Diff Scope**: `<repo(s), commit base..head or staged/unstaged/untracked WP files>`
@@ -20,7 +20,7 @@
 
 ## Review / Verification (<= 50 lines per round; max 2 rounds)
 
-Fixes return to the implement/fix session with `do <change-id> <WP-XX>` (or Orchestrator `triage <change-id> target: <WP-XX>` on `design` block). This review lane records verdicts and a bounded `product` `(a)` authorization only; it does not edit product source, config, or tests.
+Fixes return to the implement/fix session with `do <change-id> <WP-XX>` (or Orchestrator `triage <change-id> target: <WP-XX>` on `design` block). This review lane never edits product source, config, or tests; on in-session `product` `(a)`, it appends an unconsumed `## Recovery / Owner disposition` here (and in `board.md` `Progress Ledger`, retaining history) and routes `do <change-id> <WP-XX>` so the fixer resumes directly without re-asking.
 
 ### Round 1
 - **Reviewer**: `<tool/model (independent of producer/fixer; heterogeneous preferred)>`

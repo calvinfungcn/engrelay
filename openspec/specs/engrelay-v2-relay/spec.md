@@ -99,7 +99,7 @@ EngRelay v2 SHALL 提供分层精简协议：常驻 `docs/engrelay/RULES.md` 与
 
 ### Requirement: Platform-native continuous execution and lightweight checkpointing
 
-在 `do` 模式下，当前平台 SHALL 连续完成编码、针对性测试与自简 diff，退出向 `.ai/relay/<change-id>/wp-XX.md` 写 ≤60 行摘要并报状态。空门禁且测试过可直关；风险升高 MUST 刷新门禁，禁 `DONE_WITH_CONCERNS` 自关。同仓过期测试夹具就地同步，真上游生产缺陷拒改并按状态分流（禁自指，已 `[x] done` 转 `finish`）。现代宿主自动压缩，禁主观自判额度耗尽；`Checkpoint`（≤15 行）仅限 `Trigger: user_pause` 或 `Trigger: host_hard_limit: <signal>`（首笔改动前亦豁免），无此触发禁零改动写断点或口头汇报并自指 `do`/`finish`。未恢复的写工具、补丁、只读/沙箱或执行策略阻塞 MUST 原样报工具与错误并报 `Command: Wait`（附 1–3 项编号选项）。
+在 `do` 模式下，当前平台 SHALL 连续完成编码、针对性测试与自简 diff（含同会话续轮，且末尾仍须输出 5 行 `Next Step` 卡），退出向 `.ai/relay/<change-id>/wp-XX.md` 写 ≤60 行摘要并报状态。`do`/`finish` SHALL 先完成全部本机代码、构建与隔离测试，最后再运行依赖活服务或人工重启的冒烟检查（如 IIS Express）；中途活服务不可达时记 `⚠️` 并继续编码。空门禁且测试过可直关；风险升高 MUST 刷新门禁，禁 `DONE_WITH_CONCERNS`（或未完成摘要）用于半成品早退/自关。同仓过期测试夹具就地同步，真上游生产缺陷拒改并按状态分流（禁自指，已 `[x] done` 转 `finish`）。现代宿主自动压缩，禁主观自判额度耗尽；`Checkpoint`（≤15 行）仅限 `Trigger: user_pause` 或 `Trigger: host_hard_limit: <signal>`（首笔改动前亦豁免），无此触发禁零改动写断点或口头汇报并自指 `do`/`finish`。未恢复的写工具、补丁、只读/沙箱或执行策略阻塞 MUST 原样报工具与错误并报 `Command: Wait`（附 1–3 项编号选项）。
 
 #### Scenario: Quota exhaustion triggers lightweight checkpoint without review
 
@@ -130,6 +130,11 @@ EngRelay v2 SHALL 提供分层精简协议：常驻 `docs/engrelay/RULES.md` 与
 
 - **WHEN** 风险保持为 `S` 且无显式审查要求的 WP 完成编码与必跑验证且全部通过
 - **THEN** 执行者记录精简摘要并将 `board.md` 中该 WP 状态更新为 `[x] done`，直接关闭而不派发独立审查
+
+#### Scenario: Local-first batching before live-server checks and no partial DONE_WITH_CONCERNS
+
+- **WHEN** 执行者在 `do` 或 `finish`（含同会话续轮）中仍存在可在本机完成的代码、构建或隔离测试，且最终验收涉及依赖活服务或人工重启的运行时冒烟检查（如 IIS Express）
+- **THEN** 执行者 MUST 先完成全部本机代码、构建与隔离测试，最后再执行活服务冒烟（编码中途若服务不可达或重启，记 `⚠️` 并继续编码而非停摆）；严禁以 `DONE_WITH_CONCERNS` 或“未完成现状摘要”在半成品阶段结束回合，同会话续轮仍须继续推进剩余本地工作并在结束时输出 5 行 `Next Step` 卡
 
 #### Scenario: Same-repo test fixture adaptation for downstream contract change stays in current WP
 
@@ -251,8 +256,8 @@ v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/s
 
 #### Scenario: Review session refuses in-session product code fixes
 
-- **WHEN** 处于 `review` 模式的会话判定 `FIX REQUIRED` 或 `[~] blocked`，随后用户在当前审查会话中回复确认或直接要求顺手修改产品代码（含回复 `(a)` 授权有限额外修复与复核轮次）
-- **THEN** 该 `review` 会话 SHALL NOT 修改任何产品源码、配置或测试文件，仅将审查结论或有限追加授权记录（保留原累计计数）写入 `.ai/relay/<change-id>/` 并停止，给出固定提案身份的可复用修复指令 `do <change-id> <WP-XX>`（有授权恢复时）或人工处置提示
+- **WHEN** 处于 `review` 模式的会话判定 `FIX REQUIRED` 或 `[~] blocked`，随后用户在当前审查会话中回复普通确认、直接要求顺手修改产品代码，或针对 `product`/两轮上限阻塞明确回复 `(a)` 授权有限额外修复与复核轮次
+- **THEN** 该 `review` 会话 SHALL NOT 修改任何产品源码、配置或测试文件。仅当阻塞类型为 `product`/两轮上限且负责人明确授予 `product` `(a)` 时，MUST 将未消费的 `## Recovery / Owner disposition`（`product (a)`、受限范围、1 次修复 + 1 次独立复核，保留原累计计数）持久化写入 `wp-XX.md`（若另有独立 `review-wp-XX*.md` 一并写入）及 `board.md` `Progress Ledger` 后停止，并输出 `Command: do <change-id> <WP-XX>`（非 `Wait`；若只读沙箱无法写入 `.ai/relay/<change-id>/`，MUST 明确警告操作者 `(a)` 未落盘并提示其在修复会话重述 `(a)`）；普通确认或要求顺手改码严禁生成未消费 `(a)` 授权（预算内 `FIX REQUIRED` 仅记录结论并路由 `do`，未授权 `product` 阻塞维持 `Command: Wait`）；`design` 阻塞仍须走 `triage` 阶段 2（`Command: triage <change-id> target: <WP-XX>`），`harness` 阻塞仍须核验环境恢复（`Command: Wait`），普通 `(a)` 均不得替代
 
 #### Scenario: Two-lane session reuse preserves reviewer independence
 
@@ -323,8 +328,8 @@ v2 SHALL 明确区分“代码审查通过（`review PASS`）”与“OpenSpec �
 
 #### Scenario: Owner grants bounded extra cycle for blocked WP
 
-- **WHEN** 负责人针对 `product` 类 `[~] blocked` 的 WP 明确授权一次有限修复与复核范围
-- **THEN** 该 WP 在保留原累计 verdict 与失败记录的前提下恢复执行该有限范围，完成后仍须受该有限范围约束
+- **WHEN** 负责人针对 `product` 类 `[~] blocked` 的 WP 明确授权一次有限修复与复核范围（包括已在 `review` 会话授予并作为未消费记录持久化到 `.ai/relay/<change-id>/` 与 `board.md` `Progress Ledger`、且晚于最新已消费审查结论的情形）
+- **THEN** 执行车道（`do`/`finish`/`fix`）读取到该未消费持久化 `(a)` 后 MUST 直接恢复执行该有限范围并在完成时标记消费，不得重复向负责人索要 `(a)` 授权；全过程保留原累计 verdict 与失败记录且仍受该有限范围约束
 
 #### Scenario: Design block recovers via Orchestrator triage with owner sign-off and single-use cross-lane budget
 
@@ -441,13 +446,13 @@ EngRelay v2 运行态（含 `board.md`、`wp-XX.md`、`finish.md`、`review-prop
 
 #### Scenario: Next step after plan or WP completion recommends ready unblocked WPs
 
-- **WHEN** `plan` 完成初始化，或某 WP 标为 `[x] done` 后看板仍余 2 个及以上未完成 WP 需要推进
-- **THEN** `Next Step` 推荐卡给出依赖已全部 `[x] done` 的唯一首选 WP（携带显式 `do <change-id> <WP-XX>` 命令与四轴决策字段），其余并行就绪 WP 标为可选备选；若全部 WP 已收口或均因未决阻塞等待裁决，则如实汇报收口或待决定状态
+- **WHEN** `plan` 完成初始化，或某 WP 标为 `[x] done` 后看板仍余 2 个及以上未完成 WP 需要推进（即使串行依赖链上当前仅有 1 个 WP 满足依赖并就绪）
+- **THEN** `Next Step` 推荐卡给出依赖已全部 `[x] done` 的唯一首选 WP（携带显式 `Command: do <change-id> <WP-XX>` 命令与四轴决策字段，而非 `finish <change-id>`），其余并行就绪 WP 标为可选备选（无则 `none`）；若全部 WP 已收口或均因未决阻塞等待裁决，则如实汇报收口或待决定状态
 
 #### Scenario: Last remaining WP recommends finish as primary command with do as alternate
 
-- **WHEN** 某 WP 标为 `[x] done`（或 `plan` 仅生成 1 个未完成 WP），且当前 `board.md` 仅剩最后 1 个依赖就绪、未阻塞的未完成 WP（`<WP-XX>`），且存在可执行的本地工作并无更具体的审查后交接
-- **THEN** `Next Step` 推荐卡将主 `Command` 设为单一可复制命令 `finish <change-id>`，并将 `do <change-id> <WP-XX>` 设为 `Alternate`
+- **WHEN** 某 WP 标为 `[x] done`（或 `plan` 仅生成 1 个未完成 WP），且当前 `board.md` 总未完成 WP 数量恰好为 1（而非仍有下游未完成 WP 的串行中间节点），该唯一未完成 WP（`<WP-XX>`）依赖就绪且未阻塞，且存在可执行的本地工作并无更具体的审查后交接
+- **THEN** 若该唯一未完成 WP 尚未动工（`[ ] todo`）且体量为 `M`/`L` 或带有 `M`/`H`/显式审查门禁，`Next Step` 将主 `Command` 设为 `do <change-id> <WP-XX>` 并将 `finish <change-id>` 设为 `Alternate`；仅当其已处于 `[~] in_progress` 或属小体量空门禁 `S`（`XS`/`S`）收口时，将主 `Command` 设为 `finish <change-id>` 并将 `do <change-id> <WP-XX>` 设为 `Alternate`
 
 #### Scenario: Next step after finish routes across checkpoint, review change, direct close, and Wait
 
@@ -476,7 +481,7 @@ EngRelay v2 SHALL 提供 `review|fix proposal|change [<change-id>]`，固定追�
 #### Scenario: Cross-platform proposal review and reconcile preserves planning boundary
 
 - **WHEN** 独立审查会话执行 `review proposal <change-id>` 发现提案一致性或可闭合边界问题（输出可闭合 `product` `FIX REQUIRED` 并写入 `.ai/relay/<change-id>/review-proposal.md`），随后另一规划会话执行 `fix proposal <change-id>`
-- **THEN** `review proposal` 仅写入 `review-proposal.md`（及获准 `CURRENT` 元数据），只读核对相关代码与规范而不改动提案；`fix proposal` 仅修订 `openspec/changes/<change-id>/*` 并在 `review-proposal.md` 末尾追加修订反馈（严禁改产品源码/测试），复审可沿用同一未污染审查会话直接核对新增修订
+- **THEN** `review proposal` 仅写入 `review-proposal.md`（及获准 `CURRENT` 元数据；仅在记录明确会话内 `product` `(a)`/`(b)`/`(c)` 处置且 `board.md` 已存在时，允许并必须向已有 `board.md` 追加对应 `Progress Ledger` 处置行，绝不新建 `board.md`，不改动产品、OpenSpec 或 `docs/reviews/<change-id>/`），只读核对相关代码与规范而不改动提案；`fix proposal` 仅修订 `openspec/changes/<change-id>/*` 并在 `review-proposal.md` 末尾追加修订反馈（严禁改产品源码/测试），复审可沿用同一未污染审查会话直接核对新增修订
 
 #### Scenario: Cross-platform implementation review and reconcile uses fixed append-only report
 
@@ -485,8 +490,8 @@ EngRelay v2 SHALL 提供 `review|fix proposal|change [<change-id>]`，固定追�
 
 #### Scenario: Change-level reviewer stays read-only after FIX REQUIRED or in-session (a)
 
-- **WHEN** 处于 `review proposal` 或 `review change` 模式的会话判定 `FIX REQUIRED` 或 `[~] blocked`，随后用户在当前审查会话直接要求顺手修改提案或代码（含回复 `(a)` 有限追加授权）
-- **THEN** 该审查会话 SHALL NOT 修改 `docs/reviews/<change-id>/` 下的正式记录、任何 OpenSpec 文件、产品源码、配置或测试文件，仅将结论或保留原累计计数的 `(a)` 授权追加写入对应 `review-*.md` 并停止
+- **WHEN** 处于 `review proposal` 或 `review change` 模式的会话判定 `FIX REQUIRED` 或 `[~] blocked`，随后用户在当前审查会话回复普通确认、直接要求顺手修改提案或代码，或针对 `product`/两轮上限阻塞明确回复 `(a)` 有限追加授权
+- **THEN** 该审查会话 SHALL NOT 修改 `docs/reviews/<change-id>/` 下的正式记录、任何 OpenSpec 文件、产品源码、配置或测试文件。仅当阻塞类型为 `product`/两轮上限且负责人明确授予 `product` `(a)` 时，MUST 将未消费的 `## Recovery / Owner disposition`（保留原累计计数与失败签名）追加写入 `review-proposal.md` / `review-change.md`，且若 `board.md` 已存在则对 `review proposal` 与 `review change` 均须同步追加 `Progress Ledger` 处置行（绝不新建 `board.md`），随后输出 `Command: fix proposal <change-id>` / `Command: fix change <change-id>`（非 `Wait`）使后续 `fix` 会话直接准入而无需重复索要授权（若只读沙箱阻止写入，MUST 明确提示操作者在修复会话重述 `(a)`）；普通确认或要求顺手改提案/代码严禁产生未消费 `(a)` 授权；`design` 阻塞仍须经 `triage` 阶段 2 确认，`harness` 阻塞仍须核验环境恢复，普通 `(a)` 严禁替代
 
 #### Scenario: Change-level review enforces two-round cap and refuses unauthorized fix bypass
 
@@ -540,7 +545,7 @@ EngRelay v2 SHALL 提供 `finish [<change-id>] [scope: <selector>]`，支持整�
 #### Scenario: Finish forbids premature checkpoint after discovery and advances local implementation despite unrelated environment gaps
 
 - **WHEN** 某活动变更既存在未获外部/现场环境授权的延迟项，又存在可在当前工作区通过源码、DDL 或隔离测试完成的代码与校验任务，用户执行 `finish <change-id>`（且未要求保存断点、宿主也未返回硬限制信号）
-- **THEN** 执行者 MUST 在同一会话内连续推进所有本地可实施代码与隔离/针对性测试（将无法于本机验证的外部环境项留作 `⚠️` 并保持其 `tasks.md` 未勾），严禁在仅做只读调研、或仅完成局部修改后凭主观估算自判上下文耗尽便以 `Checkpoint` 早退回指 `Command: finish <change-id>`
+- **THEN** 执行者 MUST 在同一会话内连续推进所有本地可实施代码与隔离/针对性测试（将无法于本机验证的外部环境项留作 `⚠️` 并保持其 `tasks.md` 未勾），严禁在只做状态检查、跑前置冒烟、只做局部配置编辑或仅做只读调研后早退停机（包括省略推荐卡或凭主观估算自判上下文耗尽便以 `Checkpoint` 回指 `Command: finish <change-id>`）
 
 #### Scenario: Finish emits Wait with concrete owner options on true blocking ambiguity instead of looping
 

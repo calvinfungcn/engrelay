@@ -396,6 +396,90 @@ try {
         'do not narrow','review proposal` writes only `review-proposal.md`','Other review modes','empty `S` gate',
         'composite task','Write only `.ai/relay/<change-id>/`','not §1 `H`'
     )) { Assert ($protocolText.Contains($phrase)) ('Protocol states: '+$phrase) }
+    foreach ($corePhrase in @(
+        '>= 2` unfinished WPs','serial dependency chain',
+        'exactly 1',
+        'unfinished WP remaining and it is ready and unblocked',
+        'never stop after status',
+        'smoke probes, or partial config edits',
+        'Local-first before live-server checks',
+        'manual-restart runtime smoke',
+        'partial unfinished local work',
+        'same-session follow-up turns',
+        'unstarted',
+        'sized `M`/`L`',
+        'small empty-gate `S`',
+        'unconsumed','## Recovery / Owner disposition','Progress Ledger',
+        'without re-asking the owner','read-only sandbox blocks writes'
+    )) { Assert ($coreText.Contains($corePhrase)) ('Core protocol states: '+$corePhrase) }
+    foreach ($refPhrase in @(
+        'without asking the owner to re-authorize `(a)`',
+        'read-only sandbox prevents writing `.ai/relay/<change-id>/`',
+        'newer than the latest consumed review verdict',
+        'for both `review proposal` and `review change`',
+        'whenever `board.md` already exists',
+        'never creating `board.md`',
+        'never produce an unconsumed `(a)` authorization'
+    )) { Assert ($protocolText.Contains($refPhrase)) ('Reference protocol states: '+$refPhrase) }
+    Assert ($coreText.Contains('and (sized `M`/`L` or `M`/`H`/explicit gate)')) 'Core protocol groups last-WP unstarted condition explicitly'
+
+    # Deterministic routing & persisted (a) isolation checks (NOTE 1, B2, B3)
+    function Get-BoardNextRoute([string]$Change,[int]$Unfinished,[string]$ReadyWp,[string]$WpState,[string]$Size,[string]$Risk,[bool]$ExplicitReview) {
+        if ($Unfinished -le 0) { return @{ cmd='none'; alt='none' } }
+        if ($Unfinished -ge 2) { return @{ cmd="do $Change $ReadyWp"; alt='none' } }
+        $isGated = ($Risk -in @('M','H') -or $ExplicitReview)
+        if ($WpState -ceq 'todo' -and ($Size -in @('M','L') -or $isGated)) {
+            return @{ cmd="do $Change $ReadyWp"; alt="finish $Change" }
+        }
+        return @{ cmd="finish $Change"; alt="do $Change $ReadyWp" }
+    }
+    $rtDone = Get-BoardNextRoute 'demo' 0 '' 'done' 'S' 'S' $false
+    Assert ($rtDone.cmd -ceq 'none' -and $rtDone.alt -ceq 'none') 'Zero unfinished WPs routes none'
+    $rtSerial = Get-BoardNextRoute 'demo' 2 'WP-02' 'todo' 'M' 'H' $false
+    Assert ($rtSerial.cmd -ceq 'do demo WP-02') 'Serial chain (>=2 unfinished, 1 ready) routes do'
+    $rtLastTodoHL = Get-BoardNextRoute 'demo' 1 'WP-03' 'todo' 'L' 'H' $false
+    Assert ($rtLastTodoHL.cmd -ceq 'do demo WP-03' -and $rtLastTodoHL.alt -ceq 'finish demo') 'Unstarted L/H last WP routes do (alt finish)'
+    $rtLastTodoMS = Get-BoardNextRoute 'demo' 1 'WP-03' 'todo' 'S' 'M' $false
+    Assert ($rtLastTodoMS.cmd -ceq 'do demo WP-03' -and $rtLastTodoMS.alt -ceq 'finish demo') 'Unstarted S/M gated last WP routes do (alt finish)'
+    $rtLastInProgHL = Get-BoardNextRoute 'demo' 1 'WP-03' 'in_progress' 'L' 'H' $false
+    Assert ($rtLastInProgHL.cmd -ceq 'finish demo' -and $rtLastInProgHL.alt -ceq 'do demo WP-03') 'In-progress L/H last WP routes finish (alt do)'
+    $rtLastTodoSmallS = Get-BoardNextRoute 'demo' 1 'WP-03' 'todo' 'XS' 'S' $false
+    Assert ($rtLastTodoSmallS.cmd -ceq 'finish demo' -and $rtLastTodoSmallS.alt -ceq 'do demo WP-03') 'Small empty-gate S last WP routes finish (alt do)'
+
+    function Resolve-InSessionAuth([string]$Lane,[string]$FailureClass,[string]$UserInput,[bool]$HasBoard,[bool]$AlreadyConsumed) {
+        if ($FailureClass -ceq 'design') { return @{ persist=$false; ledger=$false; route='triage' } }
+        if ($FailureClass -ceq 'harness') { return @{ persist=$false; ledger=$false; route='Wait' } }
+        if ($FailureClass -cne 'product') { return @{ persist=$false; ledger=$false; route='Wait' } }
+        if ($UserInput -in @('product_b','product_c')) { return @{ persist=$true; ledger=$HasBoard; route='Wait' } }
+        if ($UserInput -cne 'product_a') { return @{ persist=$false; ledger=$false; route='Wait' } }
+        if ($AlreadyConsumed) { return @{ persist=$false; ledger=$false; route='Wait' } }
+        $cmd = if ($Lane -ceq 'wp') { 'do' } elseif ($Lane -ceq 'proposal') { 'fix proposal' } else { 'fix change' }
+        return @{ persist=$true; ledger=$HasBoard; route=$cmd }
+    }
+    foreach ($lane in @('wp','proposal','change')) {
+        $okA = Resolve-InSessionAuth $lane 'product' 'product_a' $true $false
+        Assert ($okA.persist -and $okA.ledger -and $okA.route -ne 'Wait') ("Explicit product (a) persists disposition+Ledger and routes fixer ($lane)")
+        $noBoardA = Resolve-InSessionAuth $lane 'product' 'product_a' $false $false
+        Assert ($noBoardA.persist -and -not $noBoardA.ledger -and $noBoardA.route -ne 'Wait') ("Explicit product (a) without board does not require creating board ($lane)")
+        foreach ($disp in @('product_b','product_c')) {
+            $bcBoard = Resolve-InSessionAuth $lane 'product' $disp $true $false
+            Assert ($bcBoard.persist -and $bcBoard.ledger -and $bcBoard.route -ceq 'Wait') ("Explicit $disp persists disposition+Ledger and stays Wait ($lane)")
+            $bcNoBoard = Resolve-InSessionAuth $lane 'product' $disp $false $false
+            Assert ($bcNoBoard.persist -and -not $bcNoBoard.ledger -and $bcNoBoard.route -ceq 'Wait') ("Explicit $disp without board does not create board ($lane)")
+        }
+        $unknownCls = Resolve-InSessionAuth $lane 'unknown' 'product_a' $true $false
+        Assert (-not $unknownCls.persist -and -not $unknownCls.ledger -and $unknownCls.route -ceq 'Wait') ("Unknown failure_class with product_a fails closed with Wait ($lane)")
+        $ordConfirm = Resolve-InSessionAuth $lane 'product' 'ordinary_confirm' $true $false
+        Assert (-not $ordConfirm.persist -and -not $ordConfirm.ledger -and $ordConfirm.route -ceq 'Wait') ("Ordinary confirmation never creates (a) auth ($lane)")
+        $directEdit = Resolve-InSessionAuth $lane 'product' 'fix_directly' $true $false
+        Assert (-not $directEdit.persist -and -not $directEdit.ledger -and $directEdit.route -ceq 'Wait') ("Direct-edit request never creates (a) auth ($lane)")
+        $designA = Resolve-InSessionAuth $lane 'design' 'product_a' $true $false
+        Assert (-not $designA.persist -and -not $designA.ledger -and $designA.route -ceq 'triage') ("Plain (a) on design stays triage with zero auth ($lane)")
+        $harnessA = Resolve-InSessionAuth $lane 'harness' 'product_a' $true $false
+        Assert (-not $harnessA.persist -and -not $harnessA.ledger -and $harnessA.route -ceq 'Wait') ("Plain (a) on harness stays Wait with zero auth ($lane)")
+        $staleA = Resolve-InSessionAuth $lane 'product' 'product_a' $true $true
+        Assert (-not $staleA.persist -and -not $staleA.ledger -and $staleA.route -ceq 'Wait') ("Consumed (a) is rejected with Wait ($lane)")
+    }
     $reviewContract=(Get-Content -LiteralPath (Join-Path $PackageRoot 'payload/docs/ai-collaboration/v2/references/change-review-and-archive.md') -Raw -Encoding UTF8).Replace([string][char]0x60,'')
     foreach ($duty in @(
         'Read openspec/changes/<change-id>/', 'proposal.md, design.md, specs/, and tasks.md',
