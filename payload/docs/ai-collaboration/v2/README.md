@@ -131,9 +131,9 @@ Install with `-StopHookTarget none|codex|agy|grok|all` (default `none`; `full`/`
 
 ## Diagnostics & Ownership
 
-- Read-only check: `& ./docs/engrelay/scripts/doctor.ps1 -WorkspaceRoot $PWD.Path` (verifies managed 15-file v2 ownership, `<= 14 KB` / `<= 300`-char core budget, and managed hook entries while ignoring user additions; emits neutral non-blocking notices for `SkillTarget=none`, restricted Windows `ExecutionPolicy`, and live host trust/loading)
+- Read-only check: `& ./docs/engrelay/scripts/doctor.ps1 -WorkspaceRoot $PWD.Path` (verifies managed 15-file v2 ownership, `<= 14 KB` / `<= 300`-char core budget, managed hook entries, and three-layer `managed` / `discovered_custom` / `observed_loading=unknown` discovery plus unmanaged Skill copies without executing or printing custom commands; emits neutral non-blocking notices for `SkillTarget=none`, restricted Windows `ExecutionPolicy`, and live host trust/loading)
 - On-demand reference docs: `docs/engrelay/references/` (`triage-protocol.md`, `change-review-and-archive.md`, `edge-cases.md`)
-- Optional deterministic state helper: `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`; zero external dependencies, shares `common.ps1` with `doctor.ps1` and `stop-hook.ps1`)
+- Optional deterministic state helper: `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`, `check-exit`; zero external dependencies, shares `common.ps1` with `doctor.ps1` and `stop-hook.ps1`)
 - Offline Stop Hook diagnostics: pass `-Explain` to `docs/engrelay/scripts/stop-hook.ps1` with a captured stdin JSON payload to inspect decision stage, parsed command, reply exit check, and checkpoint freshness without modifying files (falls back fail-open if `common.ps1` is missing)
 - Project-owned config: `docs/engrelay.config.md` (preserved across `Upgrade` and `Uninstall`)
 - Runtime state: `.ai/relay/<change-id>/` (`board.md`, `wp-XX.md`, `finish.md`, `review-*.md`; excluded from Git and isolated from legacy `.ai/` state). `.ai/relay/CURRENT` is the one-line active-change pointer read-only inspected by `doctor.ps1`.

@@ -163,7 +163,7 @@ EngRelay v2 SHALL 提供分层精简协议：常驻 `docs/engrelay/RULES.md` 与
 
 ### Requirement: Portable host stop-hook guardrail for explicit execution turns
 
-v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/stop-hook.ps1`（适配 Codex、Agy、Grok 的 `Stop` Hook），并支持 `-Explain` 输出结构化诊断 JSON。仅对显式 `do`/`finish` 回合的缺交接或同目标/同范围自指回环最多拦截一次；`Trigger:` MUST 使用封闭白名单并按优先级核验断点鲜度。跨范围交接、合法出口、`triage`、二次守卫、不可核验轮次、`common.ps1` 缺失及异常输入 MUST fail-open。
+v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/stop-hook.ps1`（适配 Codex、Agy、Grok 的 `Stop` Hook），并支持 `-Explain` 输出结构化诊断 JSON（含 `turnStatus`、`userSource`、`injectedSkipped` 与 `sameScopeLoop`）。脚本 SHALL 与 `relay-ctl.ps1` 共享 `common.ps1` 卡片解析器与轮次定界提取器：在当前轮边界内跳过宿主注入信封（如 `<skill>`、`<environment_context>`），令同轮 transcript 真实用户事件覆盖过期内联 `user_prompt`；`Command: Wait` 须前置 1–3 条编号选项方可放行；仅当 `board.md` 证明 `<WP-XX>` 为唯一剩余未完成（`todo`/`in_progress`）WP 且卡片末尾 `Gate:` 行未声明封闭结构化 `Gate: Reopen-on-Edit: <WP-YY>`（`<WP-YY>` 已 `[x] done` 且异于 `<WP-XX>`）时，才将 `do <id> <WP-XX> <-> finish <id>` 改名回指判为自指回环（自由文本提及或否定句不豁免）。跨范围交接、合法出口、`triage`、二次守卫、`only_injected_user_events`、`turn_mismatch`、`<turn_aborted>`、不可核验轮次、`common.ps1` 缺失及异常输入 MUST fail-open。
 
 #### Scenario: Explain flag prints structured diagnostic decision without mutating state
 
@@ -217,7 +217,12 @@ v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/s
 
 ### Requirement: Read-only environment and hook diagnostics in doctor
 
-`docs/engrelay/scripts/doctor.ps1` SHALL 保持严格零写入，校验清单中全部已托管 `Stop` Hook 文件及 JSON 合并条目完整性，并在检测到 Windows PowerShell `ExecutionPolicy` 受限或 `SkillTarget=none` 时输出中性非阻塞提示。诊断输出 SHALL 明确静态文件校验不等于宿主信任授权或实际会话加载。
+`docs/engrelay/scripts/doctor.ps1` SHALL 保持严格零写入，校验清单中全部已托管 `Stop` Hook 文件及 JSON 合并条目完整性，分层报告 `managed` / `discovered_custom` / `observed_loading=unknown` 及非受管 Skill 副本（`hash=match|drifted`）且不执行、不回显自定义命令，并在检测到 Windows PowerShell `ExecutionPolicy` 受限或 `SkillTarget=none` 时输出中性非阻塞提示。诊断输出 SHALL 明确静态文件校验不等于宿主信任授权或实际会话加载。
+
+#### Scenario: Doctor reports managed, discovered custom hooks, and unmanaged skills without echoing commands
+
+- **WHEN** 在存在未托管自定义 Stop Hook（如 `.codex/hooks.json`）或非受管 `engrelay` Skill 副本的 v2 项目上运行 `doctor.ps1`
+- **THEN** 脚本保持零写入，输出 `Stop hooks layers: managed=<N>; discovered_custom=<M>; official_script_deployed=<true|false>; observed_loading=unknown.` 及对应安全相对路径与计数，绝不执行自定义命令或回显原始命令行/密钥；非受管 Skill 副本标注 `hash=match` 或 `hash=drifted`
 
 #### Scenario: Doctor verifies managed hook integrity without modifying files
 
@@ -228,6 +233,20 @@ v2 规范包 SHALL 提供零外部虚拟环境依赖的 `docs/engrelay/scripts/s
 
 - **WHEN** `doctor.ps1` 在 Windows 环境检测到当前进程/作用域 `ExecutionPolicy` 为 `Restricted` 或 `AllSigned`，或项目 `SkillTarget=none`
 - **THEN** 脚本仍以正常状态完成已有完整性校验，并输出中性非阻塞提示（注明可能影响本地脚本工具及宿主信任需实机确认），不自动修改执行策略或宿主配置
+
+### Requirement: Read-only exit readiness check and v2 install preview
+
+`docs/engrelay/scripts/relay-ctl.ps1` SHALL 提供只读 `-Action check-exit`，按优先级（用户暂停/硬限 → 本地阻塞 → 未完、缺摘要或陈旧探针映射验收 → 用户要求重启等待 → 按最高风险及显式审查门禁审查或直关（仅空、`none`、`-`、`无`、精确 `无（自测关闭）` 视为空门禁） → 零候选任务、缺少 `tasks.md` 证据且无通过探针的映射任务或缺证据返回 `unknown`）输出建议动作、`remainingTaskIds`、`firstGap` 及共享卡片校验结果（拒绝含重解析点的 `-ProbeResultsPath`，不写文件、不勾选任务、不启动审查）。`scripts/manage.ps1` SHALL 支持 v2 `Install`/`Upgrade` 的只读 `-Preview`，报告拟写入数与已发现的自定义 Stop Hook 且不修改任何文件。
+
+#### Scenario: check-exit prioritizes local gaps and stale probes before restart wait or review
+
+- **WHEN** 在包含未完映射验收或 `inputDigest != expectedInputDigest` 陈旧探针的 WP 上运行 `relay-ctl.ps1 -Action check-exit`
+- **THEN** 输出 `decision="continue_local"`、`remainingTaskIds` 与 `firstGap`；传入 `-UserPaused` 时优先返回 `allow_checkpoint`；全部本地验收通过且传入 `-UserRequestedRestartWait` 时返回 `allow_wait_restart`；无可用 `board.md`/`tasks.md`/探针时返回 `unknown`
+
+#### Scenario: v2 Install and Upgrade Preview report custom hooks without writing
+
+- **WHEN** 在含自定义 `.codex/hooks.json` 的目录执行 `manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview`
+- **THEN** 输出 `plannedWrites` 与 `discoveredCustomStopHooks` 计数及重叠提示（如有），不写入或删除任何文件
 
 
 ### Requirement: Scoped entry points and consequence-sized independent review

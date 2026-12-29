@@ -253,6 +253,247 @@ try {
     $hMissExplain = Invoke-StopHook $isolatedHook 'codex' $proj $codexPayload -Explain
     Assert ($hMissExplain.code -eq 0 -and $hMissExplain.json.decision -ceq 'allow' -and $hMissExplain.json.stage -ceq 'common_load_failed') 'stop-hook -Explain reports common_load_failed when common.ps1 missing'
 
+    # 7. relay-ctl check-exit: synthetic H/L last-WP scenario + shared card validation + stale probes + priority order
+    $ceProj = Join-Path $fixture 'demo-check-exit'
+    New-Item -ItemType Directory -Path $ceProj -Force | Out-Null
+    $ceBoard = @'
+# EngRelay v2 - demo-case
+
+## Progress
+Progress: 75%
+
+| WP | Milestone | Depends on | Risk | Difficulty | Workload | Weight | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| WP-01 | Persistence | none | H | C3 | M | 30% | `[x] done` |
+| WP-02 | Worker | WP-01 | H | C4 | L | 45% | `[x] done` |
+| WP-03 | Entrypoint | WP-02 | H | C4 | L | 25% | `[ ] todo` |
+
+## WP-03 - Entrypoint
+- **Shape**: 3.1, 3.2, 4.2
+'@
+    $ceTasks = @'
+# Tasks
+- [x] 1.1 Persistence done
+- [x] 2.1 Worker done
+- [ ] 3.1 Implement handler entrypoint
+- [ ] 3.2 Add post-commit enqueue hook
+- [ ] 4.2 Run Release build
+'@
+    Write-File $ceProj '.ai/relay/demo-case/board.md' $ceBoard
+    Write-File $ceProj 'openspec/changes/demo-case/tasks.md' $ceTasks
+
+    # 7a. Partial local tests green (4.2 pass) but entrypoint (3.1) missing -> continue_local
+    $probePartial = Join-Path $fixture 'probe-partial.json'
+    Write-File $fixture 'probe-partial.json' (@{
+        checks = @(
+            @{ taskId = '4.2'; status = 'pass'; evidenceRef = 'build.log'; inputDigest = 'aaa'; expectedInputDigest = 'aaa' },
+            @{ taskId = '3.1'; status = 'fail'; evidenceRef = 'missing handler'; inputDigest = 'aaa'; expectedInputDigest = 'aaa' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $renameCard = "Primary: Switch to finish`nCommand: finish demo-case`nAxes: H / C4 / L`nGate: local work left`nAlternate: none"
+    $ce1 = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probePartial,'-CardText',$renameCard)
+    Assert ($ce1.code -eq 0 -and $ce1.json.decision -ceq 'continue_local' -and ($ce1.json.remainingTaskIds -contains '3.1') -and $ce1.json.sameScopeLoop -eq $true -and $ce1.json.cardValid -eq $true) 'check-exit returns continue_local and flags sole-WP do->finish rename loop'
+
+    # 7b. Stale probe digest stays continue_local (never falsely passes)
+    $probeStale = Join-Path $fixture 'probe-stale.json'
+    Write-File $fixture 'probe-stale.json' (@{
+        checks = @(
+            @{ taskId = '3.1'; status = 'pass'; inputDigest = 'old'; expectedInputDigest = 'new' },
+            @{ taskId = '3.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '4.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceStale = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probeStale)
+    Assert ($ceStale.code -eq 0 -and $ceStale.json.decision -ceq 'continue_local' -and $ceStale.json.firstGap -like '*stale*') 'check-exit rejects stale probe digest as continue_local'
+
+    # 7c. All local probes fresh & passing + UserRequestedRestartWait -> allow_wait_restart
+    $probePass = Join-Path $fixture 'probe-pass.json'
+    Write-File $fixture 'probe-pass.json' (@{
+        checks = @(
+            @{ taskId = '3.1'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '3.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '4.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceRestart = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probePass,'-UserRequestedRestartWait')
+    Assert ($ceRestart.code -eq 0 -and $ceRestart.json.decision -ceq 'allow_wait_restart' -and $ceRestart.json.recommendedAction -ceq 'wait') 'check-exit allows restart Wait once local probes pass'
+
+    # 7d. All local probes passing without restart Wait on Risk H -> allow_review_handoff
+    $ceRev = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probePass)
+    Assert ($ceRev.code -eq 0 -and $ceRev.json.decision -ceq 'allow_review_handoff' -and $ceRev.json.recommendedAction -ceq 'review') 'check-exit routes satisfied Risk H WP to review'
+
+    # 7e. Explicit UserPaused wins over remaining local gaps
+    $cePause = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probePartial,'-UserPaused')
+    Assert ($cePause.code -eq 0 -and $cePause.json.decision -ceq 'allow_checkpoint' -and $cePause.json.reason -ceq 'user_pause') 'check-exit prioritizes UserPaused over local gaps'
+
+    # 7f. LocalBlocker -> allow_wait_blocked, and optionless Wait card reported invalid identically to validate-card
+    $optlessWait = "Primary: Wait`nCommand: Wait`nAxes: H`nGate: blocked`nAlternate: none"
+    $ceBlk = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-LocalBlocker','permission denied','-CardText',$optlessWait)
+    Assert ($ceBlk.code -eq 0 -and $ceBlk.json.decision -ceq 'allow_wait_blocked' -and $ceBlk.json.cardValid -eq $false) 'check-exit flags optionless Wait card identically to validate-card'
+
+    # 7g. Risk S empty-gate WP satisfied -> allow_close
+    Write-File $ceProj '.ai/relay/demo-s/board.md' $ceBoard.Replace('| H | C4 | L | 25% |', '| S | C1 | S | 25% |')
+    Write-File $ceProj 'openspec/changes/demo-s/tasks.md' "- [x] 3.1 Done`n- [x] 3.2 Done`n- [x] 4.2 Done`n"
+    $ceClose = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-s','-WpId','WP-03')
+    Assert ($ceClose.code -eq 0 -and $ceClose.json.decision -ceq 'allow_close' -and $ceClose.json.recommendedAction -ceq 'close') 'check-exit routes satisfied Risk S WP to close'
+
+    # 7h. No board / no tasks / no probes -> unknown (never fabricates pass)
+    $ceUnk = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','no-such-change')
+    Assert ($ceUnk.code -eq 0 -and $ceUnk.json.decision -ceq 'unknown') 'check-exit returns unknown when evidence missing'
+
+    # 7i. No-board finish with checked tasks -> allow_review_handoff (Risk H floor)
+    Write-File $ceProj 'openspec/changes/noboard/tasks.md' "- [x] 1.1 All local done`n"
+    $ceNb = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','noboard')
+    Assert ($ceNb.code -eq 0 -and $ceNb.json.decision -ceq 'allow_review_handoff') 'check-exit applies Risk H floor for no-board finish'
+
+    # 7j. Board-only [ ] todo WP (0 task IDs, no tasks.md, no probes) -> unknown (both H and S)
+    $bOnlyH = "# Board`n| WP | Milestone | Weight | Risk | Status |`n| --- | --- | --- | --- | --- |`n| WP-03 | Entrypoint | 100% | H | ``[ ] todo`` |`n`n### WP-03: Entrypoint`n- **Shape**: backend`n"
+    Write-File $ceProj '.ai/relay/demo-empty-h/board.md' $bOnlyH
+    $ceEmptyH = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-empty-h','-WpId','WP-03')
+    Assert ($ceEmptyH.code -eq 0 -and $ceEmptyH.json.decision -ceq 'unknown' -and $ceEmptyH.json.reason -ceq 'insufficient_evidence') 'check-exit returns unknown for board-only H WP with zero task IDs'
+    Write-File $ceProj '.ai/relay/demo-empty-s/board.md' ($bOnlyH.Replace('| H |', '| S |'))
+    $ceEmptyS = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-empty-s','-WpId','WP-03')
+    Assert ($ceEmptyS.code -eq 0 -and $ceEmptyS.json.decision -ceq 'unknown' -and $ceEmptyS.json.reason -ceq 'insufficient_evidence') 'check-exit returns unknown for board-only S WP with zero task IDs'
+
+    # 7k. Probe status=pass without inputDigest/expectedInputDigest stays continue_local
+    $probeNoDig = Join-Path $fixture 'probe-nodigest.json'
+    Write-File $fixture 'probe-nodigest.json' (@{
+        checks = @(
+            @{ taskId = '3.1'; status = 'pass' },
+            @{ taskId = '3.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '4.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceNoDig = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probeNoDig)
+    Assert ($ceNoDig.code -eq 0 -and $ceNoDig.json.decision -ceq 'continue_local' -and $ceNoDig.json.firstGap -like '*missing*digest*') 'check-exit rejects pass probe missing digests'
+
+    # 7l. Risk S WP with explicit review requirement -> allow_review_handoff (not allow_close)
+    $zhRev = ([string][char]0x5ba1) + ([string][char]0x67e5) + ([string][char]0x8981) + ([string][char]0x6c42)
+    $bExpRev = "# Board`n| WP | OpenSpec | Risk | Weight | $zhRev | Status |`n| --- | --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | S | 100% | independent review | ``[~] in_progress`` |`n"
+    Write-File $ceProj '.ai/relay/demo-exprev/board.md' $bExpRev
+    Write-File $ceProj 'openspec/changes/demo-exprev/tasks.md' "- [x] 1.1 Done`n"
+    $ceExpRev = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-exprev','-WpId','WP-01')
+    Assert ($ceExpRev.code -eq 0 -and $ceExpRev.json.decision -ceq 'allow_review_handoff' -and $ceExpRev.json.reason -ceq 'local_satisfied_explicit_review') 'check-exit honors explicit review requirement on Risk S WP'
+
+    # 7m. finish (no -WpId) with 2 unfinished H WPs aggregates highest risk (allow_review_handoff, never allow_close)
+    $bMultiH = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | H | 50% | ``[ ] todo`` |`n| WP-02 | 2.1 | H | 50% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-multih/board.md' $bMultiH
+    Write-File $ceProj 'openspec/changes/demo-multih/tasks.md' "- [x] 1.1 Done`n- [x] 2.1 Done`n"
+    $ceMultiH = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-multih')
+    Assert ($ceMultiH.code -eq 0 -and $ceMultiH.json.decision -ceq 'allow_review_handoff' -and $ceMultiH.json.reason -ceq 'local_satisfied_risk_h') 'check-exit aggregates highest H risk for multi-WP finish'
+
+    # 7n. -ProbeResultsPath through a junction/reparse point fails closed
+    $pJuncTarget = Join-Path $fixture 'probe-outside'
+    New-Item -ItemType Directory -Path $pJuncTarget -Force | Out-Null
+    Write-File $pJuncTarget 'probe.json' '{"checks":[{"taskId":"1.1","status":"pass","inputDigest":"a","expectedInputDigest":"a"}]}'
+    $pJuncLink = Join-Path $fixture 'probe-junction'
+    $null = New-Item -ItemType Junction -Path $pJuncLink -Target $pJuncTarget
+    try {
+        $ceJunc = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',(Join-Path $pJuncLink 'probe.json'))
+        Assert ($ceJunc.code -eq 1 -and $ceJunc.json.error -like '*Reparse point*') 'check-exit rejects junction in ProbeResultsPath'
+    } finally {
+        if (Test-Path -LiteralPath $pJuncLink) { [IO.Directory]::Delete($pJuncLink) }
+    }
+
+    # 7o. B1-1: Risk S mapped task lacking tasks.md evidence and probe -> unknown / insufficient_evidence for both -WpId and finish
+    $bMapOnlyS = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | S | 100% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-map-only-s/board.md' $bMapOnlyS
+    $ceMapOnlyS = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-map-only-s','-WpId','WP-01')
+    Assert ($ceMapOnlyS.code -eq 0 -and $ceMapOnlyS.json.decision -ceq 'unknown' -and $ceMapOnlyS.json.reason -ceq 'insufficient_evidence' -and ($ceMapOnlyS.json.remainingTaskIds -contains '1.1')) 'check-exit returns unknown for mapped task lacking tasks.md evidence and probe'
+    $ceMapOnlyFin = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-map-only-s')
+    Assert ($ceMapOnlyFin.code -eq 0 -and $ceMapOnlyFin.json.decision -ceq 'unknown' -and $ceMapOnlyFin.json.reason -ceq 'insufficient_evidence' -and ($ceMapOnlyFin.json.remainingTaskIds -contains '1.1')) 'check-exit finish returns unknown with mapped task 1.1 when tasks.md is absent'
+
+    $bMapMissingTasks = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-01 | 2.1 | S | 50% | ``[x] done`` |`n| WP-03 | 1.1 | S | 50% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-map-missing-tasks/board.md' $bMapMissingTasks
+    Write-File $ceProj 'openspec/changes/demo-map-missing-tasks/tasks.md' "- [x] 2.1 Done`n"
+    $ceMapMissWp = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-map-missing-tasks','-WpId','WP-03')
+    Assert ($ceMapMissWp.code -eq 0 -and $ceMapMissWp.json.decision -ceq 'unknown' -and $ceMapMissWp.json.reason -ceq 'insufficient_evidence' -and ($ceMapMissWp.json.remainingTaskIds -contains '1.1')) 'check-exit WP-03 returns unknown when tasks.md omits mapped task 1.1'
+    $ceMapMissFin = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-map-missing-tasks')
+    Assert ($ceMapMissFin.code -eq 0 -and $ceMapMissFin.json.decision -ceq 'unknown' -and $ceMapMissFin.json.reason -ceq 'insufficient_evidence' -and ($ceMapMissFin.json.remainingTaskIds -contains '1.1')) 'check-exit finish returns unknown when tasks.md omits unfinished WP mapped task 1.1'
+
+    # 7p. B1-2: Exact empty-gate values vs non-empty strings that must require explicit review
+    $zhNone = [string][char]0x65e0
+    $zhSelfClose = $zhNone + [string][char]0xff08 + [string][char]0x81ea + [string][char]0x6d4b + [string][char]0x5173 + [string][char]0x95ed + [string][char]0xff09
+    $zhNeedSec = $zhNone + [string][char]0xff08 + [string][char]0x9700 + [string][char]0x5b89 + [string][char]0x5168 + [string][char]0x590d + [string][char]0x6838 + [string][char]0xff09
+    $bRevAllow = "# Board`n| WP | OpenSpec | Risk | Weight | $zhRev | Status |`n| --- | --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | S | 100% | $zhSelfClose | ``[~] in_progress`` |`n"
+    Write-File $ceProj '.ai/relay/demo-rev-selfclose/board.md' $bRevAllow
+    Write-File $ceProj 'openspec/changes/demo-rev-selfclose/tasks.md' "- [x] 1.1 Done`n"
+    $ceRevSelf = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-rev-selfclose','-WpId','WP-01')
+    Assert ($ceRevSelf.code -eq 0 -and $ceRevSelf.json.decision -ceq 'allow_close' -and $ceRevSelf.json.reason -ceq 'local_satisfied_empty_gate') 'check-exit treats exact zh self-close empty gate as allow_close'
+
+    $zhNote = $zhNone + '(' + [string][char]0x5907 + [string][char]0x6ce8 + ')'
+    $nonEmptyGates = @(
+        @{ slug = 'na-slash'; val = 'n/a' },
+        @{ slug = 'na'; val = 'na' },
+        @{ slug = 'selfonly'; val = 'self-check only' },
+        @{ slug = 'emptygate'; val = 'empty gate' },
+        @{ slug = 'zhsec'; val = $zhNeedSec },
+        @{ slug = 'zhnote'; val = $zhNote }
+    )
+    foreach ($ng in $nonEmptyGates) {
+        $cid = 'demo-rev-' + $ng.slug
+        $bNg = "# Board`n| WP | OpenSpec | Risk | Weight | $zhRev | Status |`n| --- | --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | S | 100% | $($ng.val) | ``[~] in_progress`` |`n"
+        Write-File $ceProj ('.ai/relay/' + $cid + '/board.md') $bNg
+        Write-File $ceProj ('openspec/changes/' + $cid + '/tasks.md') "- [x] 1.1 Done`n"
+        $ceNg = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId',$cid,'-WpId','WP-01')
+        Assert ($ceNg.code -eq 0 -and $ceNg.json.decision -ceq 'allow_review_handoff' -and $ceNg.json.reason -ceq 'local_satisfied_explicit_review') ("check-exit treats non-empty review cell '$($ng.slug)' as explicit review")
+    }
+
+    # 7q. Mixed risk aggregation: M+S -> M, H+M -> H
+    $bMixMS = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | M | 50% | ``[ ] todo`` |`n| WP-02 | 2.1 | S | 50% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-mix-ms/board.md' $bMixMS
+    Write-File $ceProj 'openspec/changes/demo-mix-ms/tasks.md' "- [x] 1.1 Done`n- [x] 2.1 Done`n"
+    $ceMixMS = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-mix-ms')
+    Assert ($ceMixMS.code -eq 0 -and $ceMixMS.json.decision -ceq 'allow_review_handoff' -and $ceMixMS.json.reason -ceq 'local_satisfied_risk_m') 'check-exit aggregates mixed M+S finish as risk_m'
+
+    $bMixHM = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-01 | 1.1 | H | 50% | ``[ ] todo`` |`n| WP-02 | 2.1 | M | 50% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-mix-hm/board.md' $bMixHM
+    Write-File $ceProj 'openspec/changes/demo-mix-hm/tasks.md' "- [x] 1.1 Done`n- [x] 2.1 Done`n"
+    $ceMixHM = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-mix-hm')
+    Assert ($ceMixHM.code -eq 0 -and $ceMixHM.json.decision -ceq 'allow_review_handoff' -and $ceMixHM.json.reason -ceq 'local_satisfied_risk_h') 'check-exit aggregates mixed H+M finish as risk_h'
+
+    # 7r. Probe status=pass missing only expectedInputDigest or only inputDigest stays continue_local
+    $probeNoExp = Join-Path $fixture 'probe-no-exp.json'
+    Write-File $fixture 'probe-no-exp.json' (@{
+        checks = @(
+            @{ taskId = '3.1'; status = 'pass'; inputDigest = 'new' },
+            @{ taskId = '3.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '4.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceNoExp = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probeNoExp)
+    Assert ($ceNoExp.code -eq 0 -and $ceNoExp.json.decision -ceq 'continue_local' -and $ceNoExp.json.firstGap -like '*missing*digest*') 'check-exit rejects pass probe missing only expectedInputDigest'
+
+    $probeNoIn = Join-Path $fixture 'probe-no-in.json'
+    Write-File $fixture 'probe-no-in.json' (@{
+        checks = @(
+            @{ taskId = '3.1'; status = 'pass'; expectedInputDigest = 'new' },
+            @{ taskId = '3.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' },
+            @{ taskId = '4.2'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceNoIn = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-case','-WpId','WP-03','-ProbeResultsPath',$probeNoIn)
+    Assert ($ceNoIn.code -eq 0 -and $ceNoIn.json.decision -ceq 'continue_local' -and $ceNoIn.json.firstGap -like '*missing*digest*') 'check-exit rejects pass probe missing only inputDigest'
+
+    # 7s. B4-2: Duplicate task ID with both [x] and [ ] returns continue_local (deduped), unless a fresh passing probe overrides
+    $bConflict = "# Board`n| WP | OpenSpec | Risk | Weight | Status |`n| --- | --- | --- | --- | --- |`n| WP-03 | 1.1 | S | 100% | ``[ ] todo`` |`n"
+    Write-File $ceProj '.ai/relay/demo-conflict/board.md' $bConflict
+    Write-File $ceProj 'openspec/changes/demo-conflict/tasks.md' "- [x] 1.1 old`n- [ ] 1.1 current`n"
+    $ceConfWp = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-conflict','-WpId','WP-03')
+    Assert ($ceConfWp.code -eq 0 -and $ceConfWp.json.decision -ceq 'continue_local' -and @($ceConfWp.json.remainingTaskIds).Count -eq 1 -and $ceConfWp.json.remainingTaskIds[0] -ceq '1.1') 'check-exit WP-03 prefers unchecked over checked on conflicting task ID'
+    $ceConfFin = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-conflict')
+    Assert ($ceConfFin.code -eq 0 -and $ceConfFin.json.decision -ceq 'continue_local' -and @($ceConfFin.json.remainingTaskIds).Count -eq 1 -and $ceConfFin.json.remainingTaskIds[0] -ceq '1.1') 'check-exit finish prefers unchecked over checked on conflicting task ID'
+    $probeConfPass = Join-Path $fixture 'probe-conf-pass.json'
+    Write-File $fixture 'probe-conf-pass.json' (@{
+        checks = @(
+            @{ taskId = '1.1'; status = 'pass'; inputDigest = 'new'; expectedInputDigest = 'new' }
+        )
+    } | ConvertTo-Json -Depth 4)
+    $ceConfProbe = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-conflict','-WpId','WP-03','-ProbeResultsPath',$probeConfPass)
+    Assert ($ceConfProbe.code -eq 0 -and $ceConfProbe.json.decision -ceq 'allow_close') 'check-exit fresh passing probe still overrides conflicting tasks.md entries'
+    $ceConfFinProbe = Invoke-RelayCtl $relayCtl @('-Action','check-exit','-WorkspaceRoot',$ceProj,'-ChangeId','demo-conflict','-ProbeResultsPath',$probeConfPass)
+    Assert ($ceConfFinProbe.code -eq 0 -and $ceConfFinProbe.json.decision -ceq 'allow_close') 'check-exit finish fresh passing probe still overrides conflicting tasks.md entries'
+
     Write-Output "PASS: test-v2-relay-ctl ($($checks.Count) assertions passed)"
     exit 0
 } finally {

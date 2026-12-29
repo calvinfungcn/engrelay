@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$PackageRoot = '',
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.7.1',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.8.0',
     [switch]$ForRelease
 )
 

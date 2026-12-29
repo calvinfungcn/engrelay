@@ -1408,7 +1408,95 @@ if ($script:resolvedProfile -eq 'lite' -and $SkillTarget -ne 'none') { throw 'Li
 if ($script:resolvedProfile -ne 'v2' -and @($script:resolvedStopHookTargets).Count -gt 0) { throw 'StopHookTarget is supported for WorkflowProfile v2 only' }
 if ($Action -eq 'Adopt' -and $script:resolvedProfile -eq 'lite') { throw 'Private Lite adoption is unsupported; preserve its inputs and coordinate entries before a clean install' }
 if ($Action -eq 'Adopt' -and $script:resolvedProfile -eq 'v2') { throw 'Private v2 adoption is unsupported; preserve its inputs and coordinate entries before a clean install' }
-if ($Preview -and $Action -ne 'Adopt') { throw 'Preview is supported only for Adopt; no files written' }
+function Get-DiscoveredCustomStopHooks([string]$Root, [string[]]$ManagedTargets = @()) {
+    $managedStopRegex = '(?i)(?:^|[\s"''])(?:\.\.?[/\\])?docs[/\\]engrelay[/\\]scripts[/\\]stop-hook\.ps1(?:$|[\s"''])'
+    $found = New-Object 'Collections.Generic.List[string]'
+    $total = 0
+    foreach ($rel in @('.codex/hooks.json', '.agents/hooks.json')) {
+        $full = Resolve-ProjectFile $rel
+        if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+        try {
+            $parsed = (Read-JsonObject $full).Object
+        } catch {
+            $found.Add("$rel (invalid-json)")
+            continue
+        }
+        $cnt = 0
+        if ($rel -ceq '.codex/hooks.json') {
+            $he = Get-DictEntry $parsed 'hooks'
+            if ($he.Found -and (Test-IsJsonObject $he.Value)) {
+                $se = Get-DictEntry $he.Value 'Stop'
+                if ($se.Found -and (Test-IsJsonArray $se.Value)) {
+                    foreach ($grp in @($se.Value)) {
+                        if (-not (Test-IsJsonObject $grp)) { continue }
+                        $ie = Get-DictEntry $grp 'hooks'
+                        if (-not $ie.Found -or -not (Test-IsJsonArray $ie.Value)) { continue }
+                        foreach ($entry in @($ie.Value)) {
+                            if (-not (Test-IsJsonObject $entry)) { continue }
+                            $ce = Get-DictEntry $entry 'command'
+                            $cmdVal = if ($ce.Found) { [string]$ce.Value } else { '' }
+                            $isManaged = ($ManagedTargets -contains 'codex') -and ($cmdVal -match $managedStopRegex)
+                            if ($cmdVal -and -not $isManaged) { $cnt++ }
+                        }
+                    }
+                }
+            }
+        } else {
+            foreach ($de in @(Get-DictEntries $parsed)) {
+                if ([string]$de.Key -ceq 'engrelay-stop' -and ($ManagedTargets -contains 'agy')) { continue }
+                if (-not (Test-IsJsonObject $de.Value)) { continue }
+                $se = Get-DictEntry $de.Value 'Stop'
+                if ($se.Found -and (Test-IsJsonArray $se.Value)) {
+                    foreach ($entry in @($se.Value)) {
+                        if (-not (Test-IsJsonObject $entry)) { continue }
+                        $ce = Get-DictEntry $entry 'command'
+                        $cmdVal = if ($ce.Found) { [string]$ce.Value } else { '' }
+                        $isManaged = ($ManagedTargets -contains 'agy') -and ($cmdVal -match $managedStopRegex)
+                        if ($cmdVal -and -not $isManaged) { $cnt++ }
+                    }
+                }
+            }
+        }
+        if ($cnt -gt 0) { $total += $cnt; $found.Add("$rel ($cnt)") }
+    }
+    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $grokDir = [IO.Path]::GetFullPath((Join-Path $rootFull '.grok/hooks'))
+    if (-not $grokDir.StartsWith($rootFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Path escapes project: .grok/hooks'
+    }
+    Assert-NoReparse $grokDir
+    if (Test-Path -LiteralPath $grokDir -PathType Container) {
+        foreach ($gf in @(Get-ChildItem -LiteralPath $grokDir -Filter '*.json' -File)) {
+            if ($gf.Name -ceq 'engrelay-stop.json' -and ($ManagedTargets -contains 'grok')) { continue }
+            $relGf = '.grok/hooks/' + $gf.Name
+            $null = Resolve-ProjectFile $relGf
+            try { $parsed = (Read-JsonObject $gf.FullName).Object } catch { $found.Add("$relGf (invalid-json)"); continue }
+            $cnt = 0
+            $he = Get-DictEntry $parsed 'hooks'
+            if ($he.Found -and (Test-IsJsonObject $he.Value)) {
+                $se = Get-DictEntry $he.Value 'Stop'
+                if ($se.Found -and (Test-IsJsonArray $se.Value)) {
+                    foreach ($grp in @($se.Value)) {
+                        if (-not (Test-IsJsonObject $grp)) { continue }
+                        $ie = Get-DictEntry $grp 'hooks'
+                        if (-not $ie.Found -or -not (Test-IsJsonArray $ie.Value)) { continue }
+                        foreach ($entry in @($ie.Value)) {
+                            if (-not (Test-IsJsonObject $entry)) { continue }
+                            $ce = Get-DictEntry $entry 'command'
+                            $cmdVal = if ($ce.Found) { [string]$ce.Value } else { '' }
+                            $isManaged = ($ManagedTargets -contains 'grok') -and ($cmdVal -match $managedStopRegex)
+                            if ($cmdVal -and -not $isManaged) { $cnt++ }
+                        }
+                    }
+                }
+            }
+            if ($cnt -gt 0) { $total += $cnt; $found.Add("$relGf ($cnt)") }
+        }
+    }
+    return [pscustomobject]@{ Count = $total; Paths = @($found.ToArray()) }
+}
+
+if ($Preview -and $Action -ne 'Adopt' -and -not ($script:resolvedProfile -ceq 'v2' -and $Action -in @('Install', 'Upgrade'))) { throw 'Preview is supported only for Adopt or v2 Install/Upgrade; no files written' }
 
 if ($Action -eq 'CheckVersion') {
     $snapshot = Assert-PackageIntegrity
@@ -1552,6 +1640,16 @@ if ($Action -eq 'Install') {
             path = $item.path; kind = $item.kind; hash = (Get-Hash $after); preexisting = [bool]$existed
             beforeHash = (Get-Hash $before); backup = [Convert]::ToBase64String($before); insertion = $insertion
         })
+    }
+    if ($Preview -and $script:resolvedProfile -ceq 'v2') {
+        $custom = Get-DiscoveredCustomStopHooks $ProjectRoot @()
+        $hookList = if (@($script:resolvedStopHookTargets).Count -gt 0) { ($script:resolvedStopHookTargets -join ',') } else { 'none' }
+        $customDesc = if ($custom.Paths.Count -gt 0) { ($custom.Paths -join ', ') } else { 'none' }
+        Write-Output "Install preview: profile=v2; plannedWrites=$($plannedBytes.Keys.Count); tracked=$($records.Count); stopHookTargets=$hookList; discoveredCustomStopHooks=$($custom.Count) [$customDesc]; no files written"
+        if ($custom.Count -gt 0 -and @($script:resolvedStopHookTargets).Count -gt 0) {
+            Write-Output 'Notice: Existing custom Stop hooks detected; choose one blocking Stop hook entry to avoid duplicate blocks. Custom scripts are preserved and never auto-deleted.'
+        }
+        return
     }
     # Persist recovery bytes before touching project-owned content. An interrupted
     # run is refused on the next invocation rather than silently claimed complete.
@@ -1708,6 +1806,16 @@ if ($Action -eq 'Upgrade') {
     Assert-Installed $state
     # Complete read-only preflight first: no target, metadata or recovery write happens before this succeeds.
     $plan = Get-UpgradePlan $state
+    if ($Preview -and $script:resolvedProfile -ceq 'v2') {
+        $custom = Get-DiscoveredCustomStopHooks $ProjectRoot @(Get-StateStopHookTargets $state)
+        $hookList = if (@($script:resolvedStopHookTargets).Count -gt 0) { ($script:resolvedStopHookTargets -join ',') } else { 'none' }
+        $customDesc = if ($custom.Paths.Count -gt 0) { ($custom.Paths -join ', ') } else { 'none' }
+        Write-Output "Upgrade preview: profile=v2; plannedWrites=$($plan.Planned.Keys.Count); added=$(@($plan.Created).Count); retired=$(@($plan.Retired).Count); stopHookTargets=$hookList; discoveredCustomStopHooks=$($custom.Count) [$customDesc]; no files written"
+        if ($custom.Count -gt 0) {
+            Write-Output 'Notice: Custom Stop hooks are retained untouched and are not updated when upgrading official scripts.'
+        }
+        return
+    }
     Write-Bytes (Join-Path $stateRoot ('manifest-upgrade-' + [guid]::NewGuid().ToString('N') + '.json')) ([IO.File]::ReadAllBytes($manifestPath))
     $recovery = [pscustomobject]@{ packageVersion = $packageVersion; files = @($plan.Recovery); created = @($plan.Created); retired = @($plan.Retired) }
     Write-Bytes (Join-Path $stateRoot ('upgrade-files-' + [guid]::NewGuid().ToString('N') + '.json')) ($utf8.GetBytes(($recovery | ConvertTo-Json -Depth 8)))

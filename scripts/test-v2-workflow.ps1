@@ -1435,6 +1435,188 @@ try {
         $dtxt=[IO.File]::ReadAllText((Join-Path $PackageRoot $docFile))
         Assert (-not $dtxt.Contains('replace `powershell` with `pwsh`') -and -not $dtxt.Contains('替换为 `pwsh`')) ('C8 doc does not instruct mutating managed hook: '+$docFile)
     }
+
+    # C9: B1 trailing <skill>/<environment_context> injection does not shadow real command in current turn
+    $b1Tr=Join-Path $hkProj 'b1-skill-inject.jsonl'
+    foreach ($b1Case in @(
+        @{name='single-line do';cmd='$engrelay do demo WP-03';extra=''},
+        @{name='multiline Chinese do';cmd=("`$engrelay do demo WP-03`n" + [string][char]0x8bf7 + [string][char]0x7ee7 + [string][char]0x7eed + [string][char]0x5b8c + [string][char]0x6210);extra=''},
+        @{name='finish';cmd='$engrelay finish demo';extra=''},
+        @{name='do with AGENTS.md INSTRUCTIONS';cmd='$engrelay do demo WP-03';extra=("# AGENTS.md instructions for E:\Demo`n`n<INSTRUCTIONS>`nrules`n</INSTRUCTIONS>")}
+    )) {
+        $b1List=@(
+            (@{type='event_msg';payload=@{type='task_started';turn_id='t1'}} | ConvertTo-Json -Compress),
+            (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text=$b1Case.cmd})}} | ConvertTo-Json -Depth 6 -Compress),
+            (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='<skill>demo</skill>'})}} | ConvertTo-Json -Depth 6 -Compress),
+            (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='<environment_context><cwd>x</cwd></environment_context>'})}} | ConvertTo-Json -Depth 6 -Compress)
+        )
+        if ($b1Case.extra) {
+            $b1List += (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text=$b1Case.extra})}} | ConvertTo-Json -Depth 6 -Compress)
+        }
+        $b1Lines=$b1List -join "`n"
+        Write-Project $hkProj 'b1-skill-inject.jsonl' $b1Lines
+        $r=Invoke-StopHook ('C9 B1 '+$b1Case.name) 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t1';transcript_path=$b1Tr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+        Assert-HookBlock $r 'codex' ('C9 B1 blocks despite trailing injections: '+$b1Case.name)
+    }
+
+    # C10: B2 stale inline user_prompt overridden by trailing real pause, cross-turn mismatch, and <turn_aborted>
+    $b2PauseTr=Join-Path $hkProj 'b2-pause.jsonl'
+    $b2PauseLines=@(
+        (@{type='event_msg';payload=@{type='task_started';turn_id='t1'}} | ConvertTo-Json -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='$engrelay do demo WP-03'})}} | ConvertTo-Json -Depth 6 -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='Stop now.'})}} | ConvertTo-Json -Depth 6 -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'b2-pause.jsonl' $b2PauseLines
+    $r=Invoke-StopHook 'C10 B2 pause overrides inline' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t1';user_prompt='$engrelay do demo WP-03';transcript_path=$b2PauseTr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C10 B2 trailing real pause overrides stale inline user_prompt'
+
+    $b2CrossTr=Join-Path $hkProj 'b2-cross.jsonl'
+    $b2CrossLines=@(
+        (@{type='event_msg';payload=@{type='task_started';turn_id='t1'}} | ConvertTo-Json -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='$engrelay do demo WP-03'})}} | ConvertTo-Json -Depth 6 -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'b2-cross.jsonl' $b2CrossLines
+    $r=Invoke-StopHook 'C10 B2 turn mismatch' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t2';transcript_path=$b2CrossTr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C10 B2 cross-turn mismatch fails open'
+
+    $b2AbortTr=Join-Path $hkProj 'b2-abort.jsonl'
+    $b2AbortLines=@(
+        (@{type='event_msg';payload=@{type='task_started';turn_id='t1'}} | ConvertTo-Json -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='$engrelay do demo WP-03'})}} | ConvertTo-Json -Depth 6 -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='<turn_aborted>canceled</turn_aborted>'})}} | ConvertTo-Json -Depth 6 -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'b2-abort.jsonl' $b2AbortLines
+    $r=Invoke-StopHook 'C10 B2 turn aborted' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t1';transcript_path=$b2AbortTr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C10 B2 <turn_aborted> fails open'
+
+    $b2InjOnlyTr=Join-Path $hkProj 'b2-inj-only.jsonl'
+    $b2InjOnlyLines=@(
+        (@{type='event_msg';payload=@{type='task_started';turn_id='t2'}} | ConvertTo-Json -Compress),
+        (@{type='response_item';payload=@{type='message';role='user';content=@(@{type='input_text';text='<skill>demo</skill>'})}} | ConvertTo-Json -Depth 6 -Compress)
+    ) -join "`n"
+    Write-Project $hkProj 'b2-inj-only.jsonl' $b2InjOnlyLines
+    $r=Invoke-StopHook 'C10 B2 injected-only ignores stale inline' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t2';user_prompt='$engrelay do demo WP-03';transcript_path=$b2InjOnlyTr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C10 B2 injection-only turn ignores stale inline user_prompt'
+
+    $b2ZeroUserTr=Join-Path $hkProj 'b2-zero-user.jsonl'
+    $b2ZeroUserLines=(@{type='event_msg';payload=@{type='task_started';turn_id='t2'}} | ConvertTo-Json -Compress)
+    Write-Project $hkProj 'b2-zero-user.jsonl' $b2ZeroUserLines
+    $r=Invoke-StopHook 'C10 B2 zero user events ignores stale inline' 'codex' $hkProj (@{stop_hook_active=$false;turn_id='t2';user_prompt='$engrelay do demo WP-03';transcript_path=$b2ZeroUserTr;last_assistant_message='WP-03 partial'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C10 B2 matched turn with zero user events ignores stale inline user_prompt'
+
+    # C11: B3 sole remaining unfinished WP blocks do <-> finish rename loop; >=2 unfinished WPs still allows
+    $b3Proj=New-Project 'b3-sole-wp'
+    $b3SoleBoard=@"
+# Board
+| WP | Milestone | Weight | Status |
+| --- | --- | --- | --- |
+| WP-01 | Done 1 | 30% | ``[x] done`` |
+| WP-02 | Done 2 | 45% | ``[x] done`` |
+| WP-03 | Last | 25% | ``[ ] todo`` |
+"@
+    Write-Project $b3Proj '.ai/relay/demo/board.md' $b3SoleBoard
+    $r=Invoke-StopHook 'C11 B3 sole do->finish' 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C11 B3 blocks do->finish on sole remaining unfinished WP'
+    $r=Invoke-StopHook 'C11 B3 sole finish->do' 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay finish demo';last_assistant_message='Command: do demo WP-03'} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C11 B3 blocks finish->do on sole remaining unfinished WP'
+    $reopenEn="Primary: Reopen WP-01 via finish`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-01 (upstream SQL defect)`nAlternate: none"
+    $r=Invoke-StopHook 'C11 B4 structured EN Reopen-on-Edit allows' 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message=$reopenEn} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C11 B4 allows do->finish with structured English Gate: Reopen-on-Edit: WP-01'
+    $zhReopenNote=([string][char]0xff08)+([string][char]0x4e0a)+([string][char]0x6e38)+([string][char]0x751f)+([string][char]0x4ea7)+([string][char]0x7f3a)+([string][char]0x9677)+([string][char]0xff0c)+([string][char]0x9700)+([string][char]0x91cd)+([string][char]0x5f00)+([string][char]0x4fee)+([string][char]0x590d)+([string][char]0xff09)
+    $reopenZh="Primary: Reopen WP-01 via finish`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-01$zhReopenNote`nAlternate: none"
+    $r=Invoke-StopHook 'C11 B4 structured ZH Reopen-on-Edit allows' 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message=$reopenZh} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C11 B4 allows do->finish with structured Chinese Gate: Reopen-on-Edit: WP-01'
+    $reopenAllows=@(
+        @{name='backtick-pipe';msg="Primary: Reopen WP-01`nCommand: finish demo`nAxes: H`nGate: ``Reopen-on-Edit|WP-01```nAlternate: none"},
+        @{name='normal-then-valid';msg="Primary: Reopen WP-01`nCommand: finish demo`nAxes: H`nGate: ordinary note`nGate: Reopen-on-Edit: WP-01`nAlternate: none"}
+    )
+    foreach ($ra in $reopenAllows) {
+        $r=Invoke-StopHook ('C11 B4 allow '+$ra.name) 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message=$ra.msg} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'codex' ('C11 B4 allows valid structured case: '+$ra.name)
+    }
+    $zhNoNeed=([string][char]0x65e0)+([string][char]0x9700)
+    $fence='```'
+    $reopenBlocks=@(
+        @{name='zh-negation';msg="WP-01 $zhNoNeed Reopen-on-Edit.`nPrimary: Switch`nCommand: finish demo`nAxes: H`nGate: local work left`nAlternate: none"},
+        @{name='en-negation';msg="WP-01 has no upstream production changes. Only local fixtures are stale.`nPrimary: Switch`nCommand: finish demo`nAxes: H`nGate: stale fixtures`nAlternate: none"},
+        @{name='gate-negation';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: no Reopen-on-Edit: WP-01`nAlternate: none"},
+        @{name='gate-self-wp';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-03`nAlternate: none"},
+        @{name='gate-id-boundary';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-010`nAlternate: none"},
+        @{name='valid-then-normal';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-01`nGate: ordinary note`nAlternate: none"},
+        @{name='valid-then-empty-gate';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-01`nGate:`nAlternate: none"},
+        @{name='cross-line-gate';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate:`nReopen-on-Edit: WP-01`nAlternate: none"},
+        @{name='fenced-gate-after-card';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n$fence`nGate: Reopen-on-Edit: WP-01`n$fence"},
+        @{name='fenced-cmd-none-after-card';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n$fence`nCommand: none`n$fence"},
+        @{name='fenced-cmd-review-after-card';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n$fence`nCommand: review demo`n$fence"},
+        @{name='tilde-fenced-card-after-card';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n~~~`nPrimary: Reopen`nCommand: finish demo`nAxes: H`nGate: Reopen-on-Edit: WP-01`nAlternate: none`n~~~"},
+        @{name='fenced-status-blocked';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n$fence`nStatus: BLOCKED`n$fence"},
+        @{name='fenced-needs-context';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n$fence`nNEEDS_CONTEXT: example`n$fence"},
+        @{name='tilde-fenced-status-blocked';msg="Primary: Switch`nCommand: finish demo`nAxes: H`nGate: ordinary note`nAlternate: none`n`n~~~`nStatus: BLOCKED`n~~~"},
+        @{name='earlier-prose-gate';msg="Example: see below.`nGate: Reopen-on-Edit: WP-01`n`nPrimary: Switch`nCommand: finish demo`nAxes: H`nAlternate: none"}
+    )
+    foreach ($rb in $reopenBlocks) {
+        $r=Invoke-StopHook ('C11 B4 block '+$rb.name) 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message=$rb.msg} | ConvertTo-Json -Compress)
+        Assert-HookBlock $r 'codex' ('C11 B4 blocks non-exemption case: '+$rb.name)
+    }
+    $b3MultiBoard=$b3SoleBoard.Replace('| WP-02 | Done 2 | 45% | `[x] done` |','| WP-02 | Todo 2 | 45% | `[ ] todo` |')
+    Write-Project $b3Proj '.ai/relay/demo/board.md' $b3MultiBoard
+    $r=Invoke-StopHook 'C11 B3 multi do->finish' 'codex' $b3Proj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-03';last_assistant_message='Command: finish demo'} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C11 B3 allows do->finish when >=2 unfinished WPs remain'
+
+    # C12: B4 bare Command: Wait without 1-3 numbered options blocks (parity with relay-ctl validate-card)
+    $r=Invoke-StopHook 'C12 optionless Wait blocks' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message="Primary: Wait`nCommand: Wait`nAxes: H`nGate: gap`nAlternate: none"} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C12 bare Command: Wait without numbered options blocks'
+    $r=Invoke-StopHook 'C12 Wait with option allows' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message="1. Restart once`nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: restart`nAlternate: none"} | ConvertTo-Json -Compress)
+    Assert-HookAllow $r 'codex' 'C12 Command: Wait with numbered option allows'
+    $fakeWaitMsg="1. Earlier unrelated note.`n`nStill working on WP-01; stopping now.`n`nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: none`nAlternate: none"
+    $r=Invoke-StopHook 'C12 Wait ignores unrelated earlier numbered list' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$fakeWaitMsg} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C12 Wait rejects earlier unrelated numbered list separated by prose'
+    foreach ($fTok in @('```','~~~')) {
+        $fLabel=if ($fTok -eq '~~~') { 'tilde' } else { 'backtick' }
+        $b52Bad1="Primary: Wait`nCommand: Wait`nAxes: H`nGate: gap`nAlternate: none`n`n$fTok`n1. Fake option`nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: ex`nAlternate: none`n$fTok"
+        $r=Invoke-StopHook ('C12 B5-2 bare+fenced-opt '+$fLabel) 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$b52Bad1} | ConvertTo-Json -Compress)
+        Assert-HookBlock $r 'codex' ('C12 B5-2 rejects fenced Wait options after bare Wait ('+$fLabel+')')
+        $b52Good="1. Restart once`nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: restart`nAlternate: none`n`n$fTok`nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: ex`nAlternate: none`n$fTok"
+        $r=Invoke-StopHook ('C12 B5-2 opt+fenced-bare '+$fLabel) 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$b52Good} | ConvertTo-Json -Compress)
+        Assert-HookAllow $r 'codex' ('C12 B5-2 allows real Wait with options despite trailing fenced bare Wait ('+$fLabel+')')
+    }
+    $b52Above="``````text`n1. Fake option`n```````nPrimary: Wait`nCommand: Wait`nAxes: H`nGate: gap`nAlternate: none"
+    $r=Invoke-StopHook 'C12 B5-2 fenced-opt-above-wait' 'codex' $hkProj (@{stop_hook_active=$false;user_prompt='$engrelay do demo WP-01';last_assistant_message=$b52Above} | ConvertTo-Json -Compress)
+    Assert-HookBlock $r 'codex' 'C12 B5-2 rejects fenced option immediately above bare Wait'
+
+    # C13: doctor.ps1 three-layer discovery (unmanaged custom hook, mixed, unmanaged Skill match/drift, no command echo)
+    $dProj=New-Project 'doctor-three-layer'
+    Write-Project $dProj 'AGENTS.md' 'Original.'
+    $secretToken='SECRET_CUSTOM_CMD_TOKEN_987'
+    Write-Project $dProj '.codex/hooks.json' ('{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python .codex/bin/custom-stop.py --token '+$secretToken+'"}]}]}}')
+    $dPrev=Call 'C13 v2 Install -Preview' $dProj @('-Action','Install','-StopHookTarget','codex','-Preview') $true $true $PackageRoot
+    Assert ($dPrev.Contains('Install preview: profile=v2;') -and $dPrev.Contains('discoveredCustomStopHooks=1') -and $dPrev.Contains('no files written') -and -not $dPrev.Contains($secretToken)) 'C13 Install -Preview reports custom hook without echoing command or writing files'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $dProj '.ai-collaboration-install/manifest.json'))) 'C13 Install -Preview created no manifest'
+    $null=Call 'C13 v2 Install unmanaged custom preserved' $dProj @('-Action','Install','-StopHookTarget','none')
+    $dOut1=Doctor 'C13 doctor unmanaged custom' $dProj $doctorRel $true $PackageRoot 'discovered_custom=1'
+    Assert ($dOut1.Contains('managed=0; discovered_custom=1; official_script_deployed=true; observed_loading=unknown.') -and -not $dOut1.Contains($secretToken)) 'C13 doctor reports managed=0 discovered_custom=1 without echoing command'
+    $dUpPrev=Call 'C13 v2 Upgrade -Preview' $dProj @('-Action','Upgrade','-Preview') $true $true $PackageRoot
+    Assert ($dUpPrev.Contains('Upgrade preview: profile=v2;') -and $dUpPrev.Contains('discoveredCustomStopHooks=1') -and $dUpPrev.Contains('no files written')) 'C13 Upgrade -Preview reports custom hook read-only'
+    # Add matching & drifted unmanaged Skill copies
+    $canonSkill=[IO.File]::ReadAllText((Join-Path $dProj 'docs/engrelay/skills/engrelay/SKILL.md'),$utf8)
+    Write-Project $dProj '.agents/skills/engrelay/SKILL.md' $canonSkill
+    Write-Project $dProj '.cursor/skills/engrelay/SKILL.md' ($canonSkill + "`n# drifted`n")
+    $dOut2=Doctor 'C13 doctor unmanaged skills' $dProj $doctorRel $true $PackageRoot 'Unmanaged engrelay Skill copies'
+    Assert ($dOut2.Contains('.agents/skills/engrelay/SKILL.md (hash=match)') -and $dOut2.Contains('.cursor/skills/engrelay/SKILL.md (hash=drifted)')) 'C13 doctor detects matching and drifted unmanaged Skill copies'
+
+    # C13b: B5 unmanaged stop-hook.ps1, engrelay-stop & Grok engrelay-stop.json must still be counted when stopHookTargets=none
+    $b5Proj=New-Project 'doctor-b5-unmanaged'
+    Write-Project $b5Proj 'AGENTS.md' 'Original.'
+    Write-Project $b5Proj '.codex/hooks.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"pwsh docs/engrelay/scripts/stop-hook.ps1 -HostFormat codex"}]}]}}'
+    Write-Project $b5Proj '.agents/hooks.json' '{"engrelay-stop":{"Stop":[{"type":"command","command":"pwsh custom.ps1"}]}}'
+    Write-Project $b5Proj '.grok/hooks/engrelay-stop.json' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"pwsh grok-custom.ps1"}]}]}}'
+    $b5TreeBefore=Tree $b5Proj
+    $b5Prev=Call 'C13b B5 Install -Preview' $b5Proj @('-Action','Install','-StopHookTarget','none','-Preview') $true $true $PackageRoot
+    Assert ($b5Prev.Contains('discoveredCustomStopHooks=3')) 'C13b B5 Install -Preview counts unmanaged Codex, Agy, and Grok stop hooks'
+    Assert ((Tree $b5Proj) -ceq $b5TreeBefore) 'C13b B5 Install -Preview preserves full file tree and hashes'
+    $null=Call 'C13b B5 Install none' $b5Proj @('-Action','Install','-StopHookTarget','none')
+    $b5Doc=Doctor 'C13b B5 doctor' $b5Proj $doctorRel $true $PackageRoot 'discovered_custom=3'
+    Assert ($b5Doc.Contains('managed=0; discovered_custom=3;')) 'C13b B5 doctor reports managed=0 discovered_custom=3'
 } finally {
     if ($LogPath) {
         $path=[IO.Path]::GetFullPath($LogPath); $null=New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force

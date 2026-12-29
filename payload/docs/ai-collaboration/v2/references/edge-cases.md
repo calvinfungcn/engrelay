@@ -38,7 +38,7 @@ When `finish` repairs or changes an already `[x] done` upstream production behav
 - **Same-repo fixture adaptation**: If this WP's OpenSpec contract change makes existing same-repo test fixtures or assertions stale without changing upstream production logic or agreed behavior, update those fixtures in the current `do`, keep the rest of the upstream diff, list the files and full-test evidence in `wp-XX.md`, and do **not** reopen an already `[x] done` upstream WP.
 - **True upstream production defect or cross-repo edit**: Refuse those edits, record evidence, and never emit self-referential `Command: do <change-id> <WP-XX>`. Route:
   - unclosed in-budget `WP-YY` → `do <change-id> <WP-YY>` (`Alternate: finish <change-id>`);
-  - already `[x] done` `WP-YY` → `finish <change-id>` (`Reopen-on-Edit`);
+  - already `[x] done` `WP-YY` → `finish <change-id>` (`Gate: Reopen-on-Edit: <WP-YY>`);
   - unauthorized or unverified `[~] blocked` `WP-YY` → `Command: Wait`.
 
 ## 5. Read-Only Sandbox `PASS` Mirror Fallback
@@ -56,3 +56,21 @@ Normally `review change PASS` directly closes its satisfied `tasks.md` and `boar
 Distinguish between:
 - **Recovered transient tool errors**: Continue local work in the current session.
 - **Unrecoverable session blockers** (write-tool, patch script, read-only/Plan mode, sandbox, permission, or execution-policy restriction): Report the failing tool/command and verbatim error summary, list 1–3 numbered unblock options, and emit `Command: Wait`. Never mask the blocker with a self-referential `do`/`finish` or a fake `Checkpoint`.
+
+## 7. Exit-Readiness Priority & Stop-Hook Turn Boundaries
+
+Use read-only `docs/engrelay/scripts/relay-ctl.ps1 -Action check-exit` before emitting a handoff card when helpful (it never writes files, ticks tasks, or starts review). Priority order:
+
+1. Explicit user pause or verifiable hard-limit signal → `allow_checkpoint` (`checkpoint`).
+2. Local blocker (`-LocalBlocker`) → `allow_wait_blocked` (`wait`, requiring 1–3 numbered options).
+3. Unsatisfied mapped acceptance, missing-digest probe, or stale probe (`inputDigest != expectedInputDigest`) → `continue_local` (report `remainingTaskIds` and `firstGap`).
+4. Local acceptance satisfied and user requested a restart wait (`-UserRequestedRestartWait`) → `allow_wait_restart` (`wait`).
+5. Local acceptance satisfied → `allow_review_handoff` (`review`) for `M`/`H`, explicit review gates (including `Risk=S` with explicit review; only blank, `-`, `none`, `无`, or exact `无（自测关闭）` count as empty), or no-board `finish` (§1 `H` floor); multi-WP `finish` uses the highest risk/review gate across remaining WPs; `allow_close` (`close`) only for empty-gate `S`.
+6. No usable `board.md`, `tasks.md`, mapped task IDs, or probe data (`candidateIds == 0`), or any mapped task ID lacking both `tasks.md` evidence and a passing probe → `unknown` (`inspect`; never fabricate pass).
+
+Stop-hook (`stop-hook.ps1`) and `validate-card` share the same five-line card parser:
+- `Command: Wait` allows exit only with 1–3 numbered options immediately preceding the card.
+- Current user intent is extracted within the active turn boundary (`task_started` / `turn_id`), skipping known host-injected envelopes (e.g., `<skill>`, `<environment_context>`, `# AGENTS.md instructions ... <INSTRUCTIONS>...</INSTRUCTIONS>`). Transcript current-turn user events override stale inline `user_prompt`; injection-only turns, cross-turn mismatches, and `<turn_aborted>` fail open without falling back to stale inline prompts.
+- Renaming `do <id> <WP-XX> <-> finish <id>` is treated as a self-loop only when `board.md` proves `<WP-XX>` is the sole remaining unfinished (`todo`/`in_progress`) WP and the card does not carry a closed structured `Gate: Reopen-on-Edit: <WP-YY>` marker where `<WP-YY>` is an already `[x] done` WP distinct from `<WP-XX>` (free-text mentions or negations never exempt). Genuine cross-scope handoffs, `>= 2` unfinished WPs, and finished WPs keep allowing exit.
+- `doctor.ps1` reports three separate hook layers (`managed`, `discovered_custom`, `observed_loading=unknown`) and unmanaged Skill copies (`hash=match|drifted`) without executing or printing custom command lines.
+- `manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview` previews planned writes and discovered custom Stop hooks read-only without modifying files or auto-deleting user hooks.

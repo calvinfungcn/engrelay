@@ -9,7 +9,7 @@ working in existing repositories. It provides role prompts, task and handoff
 templates, independent reviews based on risk, and tools for checking the evidence
 used to call work complete.
 
-**Version 2.7.1** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.1) · [MIT License](LICENSE)
+**Version 2.8.0** · [Download the complete package](https://github.com/calvinfungcn/engrelay/releases/tag/v2.8.0) · [MIT License](LICENSE)
 
 ## Workflow profiles (v2 default)
 
@@ -26,7 +26,7 @@ plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
 ```
 
 - **Orthogonal gates**: Risk (`S|M|H`) is decoupled from Difficulty/Size (`C1–C5` × `XS–L`). `S` closes directly after self-checks; `M` requires independent review; `H` requires independent review plus post-repair verification.
-- **Cross-platform checkpoints & helper**: State lives in `.ai/relay/<change-id>/` and a one-line `CURRENT` pointer. A `<= 15`-line `Checkpoint` (`Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`) is allowed only on explicit user pause or a verifiable host hard-limit signal. Optional zero-dependency `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`) prevents manual Markdown/percentage drift.
+- **Cross-platform checkpoints & helper**: State lives in `.ai/relay/<change-id>/` and a one-line `CURRENT` pointer. A `<= 15`-line `Checkpoint` (`Trigger: user_pause` or `Trigger: host_hard_limit: <signal>`) is allowed only on explicit user pause or a verifiable host hard-limit signal. Optional zero-dependency `docs/engrelay/scripts/relay-ctl.ps1` (`resolve`, `sync-board`, `checkpoint`, `validate-card`, `check-exit`) prevents manual Markdown/percentage drift and checks exit readiness read-only.
 - **Optional Stop Hook guardrails**: Pass `-StopHookTarget codex,agy,grok` (or `all`) to install the zero-venv `scripts/stop-hook.ps1` guard against premature exits (supports `-Explain` for offline JSON diagnostics).
 
 ### Quick install
@@ -187,8 +187,8 @@ See the [maintained role contracts](payload/docs/ai-collaboration/README.md).
 Use a trusted complete package in its own directory. Back up the target project's
 rules and read its existing agent instructions. For a new project:
 
-Download `engrelay-2.7.1.zip` from the release and extract it. Run commands from
-the extracted `engrelay-2.7.1` directory. Keep that complete package unchanged;
+Download `engrelay-2.8.0.zip` from the release and extract it. Run commands from
+the extracted `engrelay-2.8.0` directory. Keep that complete package unchanged;
 extra tool files or edited bytes make it differ from its inventory. The repository
 source can also be used when its file set and bytes exactly match `snapshot.json`.
 
@@ -245,7 +245,7 @@ conflict; use the trusted old package when planning rollback.
 
 For **v2**, optional `-StopHookTarget` deploys portable `docs/engrelay/scripts/stop-hook.ps1` (zero Python venv dependency) and safely merges managed entries into `.codex/hooks.json`, `.agents/hooks.json` (key `engrelay-stop`, referencing `../docs/engrelay/scripts/stop-hook.ps1`), and standalone `.grok/hooks/engrelay-stop.json`. Default is `none`; `full`/`lite` reject non-`none`. Valid `Checkpoint` exemptions require a closed structured trigger prefix (`Trigger: user_pause` or non-empty `Trigger: host_hard_limit: <signal>`, `:` or `|` separator). User hooks are preserved across `Install`, `Upgrade`, `SetMode`, and `Uninstall`; changing targets requires protected `Uninstall`/`Install`. Managed entries pin Windows `powershell` (editing them directly triggers ownership drift in `manage.ps1`/`doctor.ps1`). On non-Windows hosts, keep `-StopHookTarget none` and configure an unmanaged `pwsh` hook manually (missing interpreters fail open per host spec). Confirm first-time host trust (Codex TUI trust, Grok `--trust` / `/hooks-trust`, Agy runtime loading) in a real session. EngRelay never edits `.codex/config.toml`, global PowerShell `ExecutionPolicy`, or bundles host-specific `apply_patch.ps1` workarounds.
 
-`doctor.ps1` stays strictly read-only, verifies managed hook integrity (ignoring user additions elsewhere in `hooks.json`), and emits neutral non-blocking notices for `SkillTarget=none` and restricted Windows `ExecutionPolicy` (`Restricted`/`AllSigned`). Static checks do not prove host trust or live hook loading.
+`doctor.ps1` stays strictly read-only, verifies managed hook integrity (ignoring user additions elsewhere in `hooks.json`), reports separate `managed` / `discovered_custom` / `observed_loading=unknown` layers plus unmanaged Skill copies (`hash=match|drifted`) without executing or printing custom commands, and emits neutral non-blocking notices for `SkillTarget=none` and restricted Windows `ExecutionPolicy` (`Restricted`/`AllSigned`). `manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview` previews planned writes and discovered custom Stop hooks without touching files. Static checks do not prove host trust or live hook loading.
 
 `CheckVersion` compares with the specified local package, not the newest version
 on the internet. `doctor` is read-only and does not start an application, host or

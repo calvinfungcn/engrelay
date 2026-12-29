@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 2.8.0 — 2026-12-28
+
+- Fixes EngRelay v2 Stop Hook turn-bounded current-intent extraction (`common.ps1` `Resolve-EngRelayTurnContext`): skips host-injected envelopes (e.g., `<skill>`, `<environment_context>`) within the active turn boundary, prioritizes current-turn transcript user events over stale inline `user_prompt`, and fails open on `turn_mismatch` and `<turn_aborted>`.
+- Shares five-line card/command parsing across `relay-ctl.ps1` and `stop-hook.ps1` so `Command: Wait` requires 1–3 numbered options consistently, and treats `do <id> <WP-XX> <-> finish <id>` renaming as a self-loop only when `board.md` proves `<WP-XX>` is the sole remaining unfinished (`todo`/`in_progress`) WP.
+- Adds read-only `relay-ctl.ps1 -Action check-exit` exit-readiness assessment (pause/hard-limit → local blocker → remaining/stale mapped acceptance → restart wait → review/close → unknown), three-layer `doctor.ps1` hook/Skill discovery (`managed` / `discovered_custom` / `observed_loading=unknown` without executing or echoing custom commands), and read-only `manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview`.
+- Updates `RULES.md` (`do` syncs `[~] in_progress` on first substantive edit; check exit readiness before handoff), `SKILL.md`, `references/edge-cases.md`, bilingual READMEs, `openspec/specs/engrelay-v2-relay/spec.md`, and P0/P1 regression suites (`RULES.md` + `SKILL.md` = `13,949/14,336` B, max line `96/300` chars).
+- Verification: clean-package packaging, integrity, syntax, BOM, and `test-public-package.ps1` checks recorded in [release verification](docs/reviews/v2.8.0/release.md).
+
 ## 2.7.1 — 2026-12-28
 
 - Refines EngRelay v2 last-WP `finish` vs `do` routing: when `>= 2` unfinished WPs remain (serial chains included), or when the single remaining ready WP is unstarted (`[ ] todo`) and sized `M`/`L` or carries an `M`/`H`/explicit review gate, `Next Step` recommends `do <change-id> <WP-XX>` (`Alternate: finish <change-id>` for a single remaining WP); `finish <change-id>` is primary only when that single remaining ready WP is already `[~] in_progress` or a small empty-gate `S` (`XS`/`S`) closeout.

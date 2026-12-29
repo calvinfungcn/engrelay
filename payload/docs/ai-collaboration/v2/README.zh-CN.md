@@ -131,9 +131,9 @@ flowchart TD
 
 ## 诊断与归属
 
-- 只读诊断：`& ./docs/engrelay/scripts/doctor.ps1 -WorkspaceRoot $PWD.Path`（核验 15 个受管 v2 文件归属、`<= 14 KB` / `<= 300` 字符核心预算及受管 Hook 条目完整性并忽略用户新增 Hook，在 `SkillTarget=none` 或 Windows `ExecutionPolicy` 受限时输出中性非阻塞提示，并注明宿主信任与实机加载需另行确认）
+- 只读诊断：`& ./docs/engrelay/scripts/doctor.ps1 -WorkspaceRoot $PWD.Path`（核验 15 个受管 v2 文件归属、`<= 14 KB` / `<= 300` 字符核心预算、受管 Hook 条目完整性，并分层输出 `managed` / `discovered_custom` / `observed_loading=unknown` 与非受管 Skill 副本，不执行也不回显自定义命令；在 `SkillTarget=none` 或 Windows `ExecutionPolicy` 受限时输出中性非阻塞提示，并注明宿主信任与实机加载需另行确认）
 - 按需参考文档：`docs/engrelay/references/`（`triage-protocol.md`、`change-review-and-archive.md`、`edge-cases.md`）
-- 可选确定性状态工具：`docs/engrelay/scripts/relay-ctl.ps1`（提供 `resolve`、`sync-board`、`checkpoint`、`validate-card`，零外部依赖，与 `doctor.ps1`/`stop-hook.ps1` 共享 `common.ps1`）
+- 可选确定性状态工具：`docs/engrelay/scripts/relay-ctl.ps1`（提供 `resolve`、`sync-board`、`checkpoint`、`validate-card`、`check-exit`，零外部依赖，与 `doctor.ps1`/`stop-hook.ps1` 共享 `common.ps1`）
 - Stop Hook 离线诊断：向 `docs/engrelay/scripts/stop-hook.ps1 -Explain` 传入捕获的 stdin JSON，即可只读输出判定阶段、解析命令、出口检查与断点鲜度（`common.ps1` 缺失时仍严格 fail-open）
 - 项目自有配置：`docs/engrelay.config.md`（`Upgrade` 与 `Uninstall` 保留；留空不阻塞规划，但不得跳过必需验收）
 - 运行态目录：`.ai/relay/<change-id>/`（含 `board.md`、`wp-XX.md`、`finish.md`、`review-*.md`，不入 Git 且隔离于旧版 `.ai/handoff.md` 与 `.ai/engrelay-lite/`）。`.ai/relay/CURRENT` 是同一被忽略目录中的单行活动提案指针，`doctor.ps1` 只读取不修改。

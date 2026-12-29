@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('codex', 'agy', 'grok')]
@@ -22,6 +22,10 @@ $script:diag = [ordered]@{
     parsedCommand = $null
     replyAllowsExit = $null
     checkpointFresh = $null
+    turnStatus = 'ok'
+    userSource = 'none'
+    injectedSkipped = 0
+    sameScopeLoop = $false
 }
 
 function Emit-Allow([string]$Stage = 'allow', [string]$Detail = '') {
@@ -741,24 +745,25 @@ function Test-FreshCheckpoint([object]$Spec, [string]$Root, [string]$CurrentTurn
 function Test-ReplyAllowsExit([string]$AssistantText, [object]$UserSpec, [string]$Root) {
     if ([string]::IsNullOrWhiteSpace($AssistantText)) { return $true }
     $norm = ($AssistantText -replace "`r`n", "`n" -replace "`r", "`n")
-    # Explicit BLOCKED / NEEDS_CONTEXT exit status
-    if ($norm -match '(?im)^\s*(?:-\s*)?(?:\*\*)?(?:Exit\s+status|Status)(?:\*\*)?\s*:\s*`?(?:BLOCKED|NEEDS_CONTEXT)`?\b') {
+    $cardMeta = Get-EngRelayFinalCardCommandAndGate $norm
+    # Explicit BLOCKED / NEEDS_CONTEXT exit status (non-fenced lines only)
+    if ($cardMeta.hasExplicitBlockStatus) {
         return $true
     }
-    if ($norm -match '(?im)^\s*(?:BLOCKED|NEEDS_CONTEXT)\s*:') {
-        return $true
-    }
-    # Extract the LAST Command: line (plain or markdown bold)
-    $cmdMatches = [regex]::Matches($norm, '(?im)^\s*(?:-\s*)?(?:\*\*)?Command(?:\*\*)?\s*:\s*([^\n]+)$')
-    if ($cmdMatches.Count -eq 0) {
+    # Extract the LAST non-fenced Command: line using the shared card boundary helper
+    if (-not $cardMeta.hasCommand) {
         return $false
     }
-    $rawCmd = $cmdMatches[$cmdMatches.Count - 1].Groups[1].Value.Trim()
+    $rawCmd = [string]$cardMeta.commandRaw
     $cleanCmd = $rawCmd.Trim('`', '"', "'").Trim()
     $cleanCmd = [regex]::Replace($cleanCmd, '^[\$/]engrelay\s+', '', 'IgnoreCase').Trim()
     if ([string]::IsNullOrWhiteSpace($cleanCmd)) { return $false }
-    if ($cleanCmd -match '^(?:Wait|none|review|plan|fix|triage)(?:\s|:|$)') {
+    if ($cleanCmd -match '^(?:none|review|plan|fix|triage)(?:\s|:|$)') {
         return $true
+    }
+    if ($cleanCmd -match '^Wait(?:\s|:|$)') {
+        # Consistent with relay-ctl validate-card: Command: Wait requires 1-3 numbered options.
+        return (Test-EngRelayReplyWaitHasOptions $norm $cardMeta)
     }
     $mDoFinish = [regex]::Match($cleanCmd, '^(do|finish)(?:\s+(.*))?$', 'IgnoreCase')
     if (-not $mDoFinish.Success) {
@@ -772,9 +777,8 @@ function Test-ReplyAllowsExit([string]$AssistantText, [object]$UserSpec, [string
         # Cannot resolve change-id uniquely: fail open.
         return $true
     }
-    if ($cmdSpec.mode -ceq $UserSpec.mode -and
-        $cmdSpec.changeId -ceq $UserSpec.changeId -and
-        $cmdSpec.targetOrScope -ceq $UserSpec.targetOrScope) {
+    if (Test-EngRelaySameSoleScopeLoop $UserSpec $cmdSpec $Root $norm) {
+        $script:diag.sameScopeLoop = $true
         return $false
     }
     return $true
@@ -829,28 +833,29 @@ try {
         if ([string]::IsNullOrWhiteSpace($transcriptPath)) { Emit-Allow 'missing_transcript' 'Agy transcriptPath is empty' }
         $events = Read-TranscriptEvents $transcriptPath
         if ($null -eq $events -or $events.Count -eq 0) { Emit-Allow 'empty_transcript' 'Transcript missing or empty' }
-        $lastUserIdx = -1
-        for ($i = $events.Count - 1; $i -ge 0; $i--) {
-            if ([string](Get-Prop $events[$i] 'type' '') -ceq 'USER_INPUT') {
-                $lastUserIdx = $i
-                break
-            }
+        $ctx = Resolve-EngRelayTurnContext `
+            -Events $events `
+            -PayloadTurnId $currentTurnId `
+            -InlineUserText $userText `
+            -InlineAssistantText '' `
+            -GetText { param($ev) Get-EventText $ev } `
+            -GetTimestampUtc { param($ev) Get-EventTimestampUtc $ev } `
+            -IsUserEvent { param($ev) ([string](Get-Prop $ev 'type' '') -ceq 'USER_INPUT') } `
+            -IsAssistantEvent { param($ev) ([string](Get-Prop $ev 'type' '') -ceq 'PLANNER_RESPONSE') }
+        $script:diag.turnStatus = $ctx.status
+        $script:diag.userSource = $ctx.userSource
+        $script:diag.injectedSkipped = $ctx.injectedSkipped
+        if ($ctx.status -cne 'ok') {
+            Emit-Allow $ctx.status "Turn resolution failed open: $($ctx.status)"
         }
-        if ($lastUserIdx -lt 0) { Emit-Allow 'no_user_input' 'No USER_INPUT event found' }
-        if ([string]::IsNullOrWhiteSpace($userText)) { $userText = Get-EventText $events[$lastUserIdx] }
-        if ([string]::IsNullOrWhiteSpace($currentTurnId)) { $currentTurnId = Get-EventTurnId $events[$lastUserIdx] }
-        if ($null -eq $turnStartUtc) { $turnStartUtc = Get-EventTimestampUtc $events[$lastUserIdx] }
-        for ($j = $events.Count - 1; $j -gt $lastUserIdx; $j--) {
-            if ([string](Get-Prop $events[$j] 'type' '') -ceq 'PLANNER_RESPONSE') {
-                $assistantText = Get-EventText $events[$j]
-                if (-not [string]::IsNullOrWhiteSpace($assistantText)) { break }
-            }
-        }
+        $userText = $ctx.userText
+        $assistantText = $ctx.assistantText
+        if ([string]::IsNullOrWhiteSpace($currentTurnId)) { $currentTurnId = $ctx.turnId }
+        if ($null -eq $turnStartUtc) { $turnStartUtc = $ctx.turnStartUtc }
+        $turnEvents = @($ctx.turnEvents)
+        if ([string]::IsNullOrWhiteSpace($userText)) { Emit-Allow 'no_user_input' 'No USER_INPUT event found' }
         if ([string]::IsNullOrWhiteSpace($assistantText)) {
             $assistantText = [string](Get-Prop $payload 'last_assistant_message' (Get-Prop $payload 'lastAssistantMessage' ''))
-        }
-        if ($lastUserIdx + 1 -le $events.Count - 1) {
-            $turnEvents = @($events[($lastUserIdx + 1)..($events.Count - 1)])
         }
     } else {
         $assistantText = [string](Get-Prop $payload 'last_assistant_message' (Get-Prop $payload 'lastAssistantMessage' ''))
@@ -879,29 +884,28 @@ try {
             if ($null -eq $events -or $events.Count -eq 0) {
                 Emit-Allow 'corrupt_or_empty_transcript' 'Supplied transcript path failed open'
             }
-            $lastUserIdx = -1
-            for ($i = $events.Count - 1; $i -ge 0; $i--) {
-                if (Test-IsUserEvent $events[$i]) {
-                    $lastUserIdx = $i
-                    break
-                }
+            $ctx = Resolve-EngRelayTurnContext `
+                -Events $events `
+                -PayloadTurnId $currentTurnId `
+                -InlineUserText $userText `
+                -InlineAssistantText $assistantText `
+                -GetText { param($ev) Get-EventText $ev } `
+                -GetTimestampUtc { param($ev) Get-EventTimestampUtc $ev } `
+                -IsUserEvent { param($ev) Test-IsUserEvent $ev } `
+                -IsAssistantEvent { param($ev) Test-IsAssistantEvent $ev }
+            $script:diag.turnStatus = $ctx.status
+            $script:diag.userSource = $ctx.userSource
+            $script:diag.injectedSkipped = $ctx.injectedSkipped
+            if ($ctx.status -cne 'ok') {
+                Emit-Allow $ctx.status "Turn resolution failed open: $($ctx.status)"
             }
-            if ($lastUserIdx -ge 0) {
-                if ([string]::IsNullOrWhiteSpace($userText)) { $userText = Get-EventText $events[$lastUserIdx] }
-                if ([string]::IsNullOrWhiteSpace($currentTurnId)) { $currentTurnId = Get-EventTurnId $events[$lastUserIdx] }
-                if ($null -eq $turnStartUtc) { $turnStartUtc = Get-EventTimestampUtc $events[$lastUserIdx] }
-                if ([string]::IsNullOrWhiteSpace($assistantText)) {
-                    for ($j = $events.Count - 1; $j -gt $lastUserIdx; $j--) {
-                        if (Test-IsAssistantEvent $events[$j]) {
-                            $assistantText = Get-EventText $events[$j]
-                            if (-not [string]::IsNullOrWhiteSpace($assistantText)) { break }
-                        }
-                    }
-                }
-                if ($lastUserIdx + 1 -le $events.Count - 1) {
-                    $turnEvents = @($events[($lastUserIdx + 1)..($events.Count - 1)])
-                }
-            }
+            $userText = $ctx.userText
+            $assistantText = $ctx.assistantText
+            if ([string]::IsNullOrWhiteSpace($currentTurnId)) { $currentTurnId = $ctx.turnId }
+            if ($null -eq $turnStartUtc) { $turnStartUtc = $ctx.turnStartUtc }
+            $turnEvents = @($ctx.turnEvents)
+        } elseif (-not [string]::IsNullOrWhiteSpace($userText)) {
+            $script:diag.userSource = 'inline'
         }
     }
 
@@ -911,7 +915,8 @@ try {
 
     $userSpec = Parse-ExplicitUserCommand $userText $root
     if ($null -eq $userSpec) {
-        Emit-Allow 'no_explicit_command' 'User prompt is not an explicit do/finish invocation'
+        $stage = if ($script:diag.userSource -ceq 'transcript_override') { 'user_intent_override' } else { 'no_explicit_command' }
+        Emit-Allow $stage 'User prompt is not an explicit do/finish invocation'
     }
     $script:diag.parsedCommand = $userSpec
 

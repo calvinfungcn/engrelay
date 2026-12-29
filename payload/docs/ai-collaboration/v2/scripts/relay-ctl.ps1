@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('resolve', 'sync-board', 'checkpoint', 'validate-card')]
+    [ValidateSet('resolve', 'sync-board', 'checkpoint', 'validate-card', 'check-exit')]
     [string]$Action,
     [string]$WorkspaceRoot = (Get-Location).Path,
     [ValidateSet('wp', 'proposal', 'change', 'finish', 'triage')]
@@ -17,7 +17,12 @@ param(
     [string]$NextStep = '',
     [string]$Scope = '',
     [string]$TurnId = '',
-    [string]$CardText = ''
+    [string]$CardText = '',
+    [switch]$UserPaused,
+    [string]$HardLimitSignal = '',
+    [string]$LocalBlocker = '',
+    [switch]$UserRequestedRestartWait,
+    [string]$ProbeResultsPath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -100,87 +105,11 @@ function Test-ValidCheckpointTrigger([string]$Value) {
     return (Test-EngRelayCheckpointTriggerValue $Value)
 }
 
-function Split-MarkdownTableRow([string]$Line) {
-    $cells = New-Object 'Collections.Generic.List[string]'
-    $sb = New-Object Text.StringBuilder
-    $inTicks = $false
-    $tickLen = 0
-    $i = 0
-    $len = $Line.Length
-    while ($i -lt $len) {
-        $ch = $Line[$i]
-        if ($ch -eq '\' -and -not $inTicks -and ($i + 1) -lt $len -and $Line[$i + 1] -eq '|') {
-            $null = $sb.Append('\|')
-            $i += 2
-            continue
-        }
-        if ($ch -eq '`') {
-            $run = 0
-            while (($i + $run) -lt $len -and $Line[$i + $run] -eq '`') { $run++ }
-            if (-not $inTicks) {
-                $inTicks = $true
-                $tickLen = $run
-            } elseif ($run -eq $tickLen) {
-                $inTicks = $false
-                $tickLen = 0
-            }
-            $null = $sb.Append($Line.Substring($i, $run))
-            $i += $run
-            continue
-        }
-        if ($ch -eq '|' -and -not $inTicks) {
-            $cells.Add($sb.ToString())
-            $null = $sb.Clear()
-            $i++
-            continue
-        }
-        $null = $sb.Append($ch)
-        $i++
-    }
-    $cells.Add($sb.ToString())
-    return $cells.ToArray()
-}
+function Split-MarkdownTableRow([string]$Line) { return (Split-EngRelayMarkdownTableRow $Line) }
 
 function Test-ValidCardCommand([string]$RawCommand) {
-    $cmd = $RawCommand.Trim()
-    if ($cmd.Length -ge 2 -and $cmd[0] -eq '`' -and $cmd[$cmd.Length - 1] -eq '`') {
-        $cmd = $cmd.Substring(1, $cmd.Length - 2).Trim()
-    }
-    if ([string]::IsNullOrWhiteSpace($cmd)) { return @{ ok = $false; isWait = $false; error = 'Command is empty' } }
-    if ($cmd -ceq 'none') { return @{ ok = $true; isWait = $false; error = '' } }
-    if ($cmd -match '^Wait(?:\s*:.*)?$') { return @{ ok = $true; isWait = $true; error = '' } }
-    $m = [regex]::Match($cmd, '^(plan|finish)\s+(\S+)(?:\s+scope:\s+(.+))?$')
-    if ($m.Success) {
-        if ($m.Groups[1].Value -ceq 'plan' -and -not [string]::IsNullOrEmpty($m.Groups[3].Value)) {
-            return @{ ok = $false; isWait = $false; error = 'plan command does not accept scope:' }
-        }
-        if (-not (Test-ValidChangeId $m.Groups[2].Value)) {
-            return @{ ok = $false; isWait = $false; error = "Invalid change-id in Command: $($m.Groups[2].Value)" }
-        }
-        return @{ ok = $true; isWait = $false; error = '' }
-    }
-    $mWp = [regex]::Match($cmd, '^(do|review)\s+(\S+)\s+(WP-\d+)$')
-    if ($mWp.Success) {
-        if (-not (Test-ValidChangeId $mWp.Groups[2].Value)) {
-            return @{ ok = $false; isWait = $false; error = "Invalid change-id in Command: $($mWp.Groups[2].Value)" }
-        }
-        return @{ ok = $true; isWait = $false; error = '' }
-    }
-    $mChg = [regex]::Match($cmd, '^(review|fix)\s+(proposal|change)\s+(\S+)$')
-    if ($mChg.Success) {
-        if (-not (Test-ValidChangeId $mChg.Groups[3].Value)) {
-            return @{ ok = $false; isWait = $false; error = "Invalid change-id in Command: $($mChg.Groups[3].Value)" }
-        }
-        return @{ ok = $true; isWait = $false; error = '' }
-    }
-    $mTriage = [regex]::Match($cmd, '^triage\s+(\S+)(?:\s+target:\s+(proposal|change|WP-\d+))?$')
-    if ($mTriage.Success) {
-        if (-not (Test-ValidChangeId $mTriage.Groups[1].Value)) {
-            return @{ ok = $false; isWait = $false; error = "Invalid change-id in Command: $($mTriage.Groups[1].Value)" }
-        }
-        return @{ ok = $true; isWait = $false; error = '' }
-    }
-    return @{ ok = $false; isWait = $false; error = "Unsupported Command syntax: $cmd" }
+    $res = Test-EngRelayCardCommand $RawCommand
+    return @{ ok = [bool]$res.ok; isWait = [bool]$res.isWait; error = [string]$res.error }
 }
 
 try {
@@ -421,48 +350,32 @@ try {
         if ([string]::IsNullOrWhiteSpace($text)) {
             $text = [Console]::In.ReadToEnd()
         }
-        $norm = ($text -replace "`r`n", "`n" -replace "`r", "`n").Trim()
-        $allLines = @($norm -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and $_ -notmatch '^#{1,3}\s+Next\s+Step' })
-        $options = New-Object 'Collections.Generic.List[string]'
-        $cardLines = New-Object 'Collections.Generic.List[string]'
-        $seenBody = $false
-        foreach ($ln in $allLines) {
-            if (-not $seenBody -and $ln -match '^[1-3]\.\s+\S+') {
-                $options.Add($ln)
-            } else {
-                $seenBody = $true
-                $cardLines.Add($ln)
-            }
+        $parsed = Parse-EngRelayCard $text
+        if (-not $parsed.ok) {
+            Emit-Json @{ ok = $false; action = 'validate-card'; errors = @($parsed.errors) } 1
         }
-        $required = @('Primary', 'Command', 'Axes', 'Gate', 'Alternate')
-        $errors = New-Object 'Collections.Generic.List[string]'
-        $cmdIsWait = $false
-        if ($cardLines.Count -ne 5) {
-            $errors.Add("Expected exactly 5 body lines, got $($cardLines.Count)")
-        } else {
-            for ($i = 0; $i -lt 5; $i++) {
-                $key = $required[$i]
-                $m = [regex]::Match($cardLines[$i], ('^(?:-\s*)?(?:\*\*)?' + $key + '(?:\*\*)?\s*:\s*(.+)$'))
-                if (-not $m.Success -or [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) {
-                    $errors.Add("Line $($i + 1) must be '${key}: <non-empty value>'")
-                } elseif ($key -ceq 'Command') {
-                    $cmdCheck = Test-ValidCardCommand $m.Groups[1].Value
-                    $cmdIsWait = [bool]$cmdCheck.isWait
-                    if (-not $cmdCheck.ok) { $errors.Add($cmdCheck.error) }
-                }
-            }
-            if ($cmdIsWait) {
-                if ($options.Count -lt 1 -or $options.Count -gt 3) {
-                    $errors.Add("Command: Wait requires 1-3 numbered options before the card (got $($options.Count))")
-                }
-            } elseif ($options.Count -gt 0) {
-                $errors.Add("Non-Wait card must not carry leading numbered options (got $($options.Count))")
-            }
+        Emit-Json @{ ok = $true; action = 'validate-card'; lines = 5; options = [int]$parsed.optionsCount; isWait = [bool]$parsed.isWait } 0
+    }
+
+    if ($Action -ceq 'check-exit') {
+        if (-not (Test-ValidChangeId $ChangeId)) { throw 'Valid -ChangeId is required for check-exit' }
+        if (-not [string]::IsNullOrWhiteSpace($WpId) -and $WpId -notmatch '^WP-\d+$') {
+            throw "Invalid -WpId: $WpId"
         }
-        if ($errors.Count -gt 0) {
-            Emit-Json @{ ok = $false; action = 'validate-card'; errors = @($errors) } 1
-        }
-        Emit-Json @{ ok = $true; action = 'validate-card'; lines = 5; options = $options.Count; isWait = $cmdIsWait } 0
+        $assessment = Get-EngRelayExitAssessment `
+            -Root $root `
+            -ChangeId $ChangeId `
+            -WpId $WpId `
+            -UserPaused ([bool]$UserPaused) `
+            -HardLimitSignal $HardLimitSignal `
+            -LocalBlocker $LocalBlocker `
+            -UserRequestedRestartWait ([bool]$UserRequestedRestartWait) `
+            -ProbeResultsPath $ProbeResultsPath `
+            -CardText $CardText
+        $json = $assessment | ConvertTo-Json -Depth 6 -Compress
+        [Console]::Out.WriteLine($json)
+        [Console]::Out.Flush()
+        exit 0
     }
 } catch {
     Emit-Json @{ ok = $false; action = $Action; error = $_.Exception.Message } 1

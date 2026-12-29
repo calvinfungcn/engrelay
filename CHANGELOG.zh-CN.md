@@ -4,6 +4,14 @@
 
 ## 未发布
 
+## 2.8.0 — 2026-12-28
+
+- 修复 EngRelay v2 Stop Hook 轮次定界与当前意图提取（`common.ps1` `Resolve-EngRelayTurnContext`）：在当前轮边界内跳过宿主注入信封（如 `<skill>`、`<environment_context>`），令同轮 transcript 真实用户事件覆盖过期内联 `user_prompt`，并对 `turn_mismatch` 与 `<turn_aborted>` fail-open 放行。
+- 统一 `relay-ctl.ps1` 与 `stop-hook.ps1` 的共享五行卡片与命令解析器：`Command: Wait` 在两处一致要求前置 1–3 条编号选项；仅当 `board.md` 证明 `<WP-XX>` 为唯一剩余未完成（`todo`/`in_progress`）WP 时，才将 `do <id> <WP-XX> <-> finish <id>` 改名回指判为自指回环。
+- 新增只读 `relay-ctl.ps1 -Action check-exit` 退出就绪判定（暂停/硬限 → 本地阻塞 → 未完/陈旧映射验收 → 重启等待 → 审查/直关 → `unknown`）、`doctor.ps1` 三层 Hook/Skill 发现诊断（`managed` / `discovered_custom` / `observed_loading=unknown`，不执行不回显自定义命令），以及只读 `manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview`。
+- 同步更新 `RULES.md`（`do` 首次实质编辑时同步 `[~] in_progress`；交接前先判退出就绪）、`SKILL.md`、`references/edge-cases.md`、双语 README、`openspec/specs/engrelay-v2-relay/spec.md` 与 P0/P1 回归测试（常驻核心 `13,949/14,336` 字节，最长行 `96/300` 字符）。
+- 验证：最终干净发行包打包、完整性、语法、BOM 与 `test-public-package.ps1` 检查记录见[发行验证记录](docs/reviews/v2.8.0/release.md)。
+
 ## 2.7.1 — 2026-12-28
 
 - 优化 EngRelay v2 末包 `finish` 与 `do` 分流规则：当仍有 `>= 2` 个未完成 WP（含串行链），或唯一剩余就绪 WP 尚未动工（`[ ] todo`）且体量为 `M`/`L` 或含 `M`/`H`/显式审查门禁时，主荐 `do <change-id> <WP-XX>`（单末包时 `Alternate: finish <change-id>`）；仅当唯一剩余就绪 WP 已处于 `[~] in_progress` 或属小体量空门禁 `S`（`XS`/`S`）收口时才主荐 `finish <change-id>`。

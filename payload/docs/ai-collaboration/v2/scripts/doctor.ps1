@@ -233,6 +233,126 @@ try {
     } else {
         Write-Output 'Stop hooks: none installed.'
     }
+    # Three-layer read-only hook & Skill discovery (managed / discovered / observed=unknown).
+    # Never execute discovered commands or print raw command lines, usernames, or secrets.
+    $officialStopPath = Safe-Path $root 'docs/engrelay/scripts/stop-hook.ps1'
+    $officialStopDeployed = (Test-Path -LiteralPath $officialStopPath -PathType Leaf)
+    $scopeHost = if ($HostTarget) { $HostTarget.Trim().ToLowerInvariant() } else { '' }
+    $scanHosts = if ($scopeHost -in @('codex','agy','grok')) { @($scopeHost) } else { @('codex','agy','grok') }
+    $customHookCount = 0
+    $customHookPaths = New-Object 'Collections.Generic.List[string]'
+    $managedStopRegex = '(?i)(?:^|[\s"''])(?:\.\.?[/\\])?docs[/\\]engrelay[/\\]scripts[/\\]stop-hook\.ps1(?:$|[\s"''])'
+    foreach ($sh in $scanHosts) {
+        if ($sh -ceq 'codex' -or $sh -ceq 'agy') {
+            $relHook = if ($sh -ceq 'codex') { '.codex/hooks.json' } else { '.agents/hooks.json' }
+            $fullHook = Safe-Path $root $relHook
+            if (-not (Test-Path -LiteralPath $fullHook -PathType Leaf)) { continue }
+            $rawHook = ''
+            try { $rawHook = Read-Text $fullHook } catch { $customHookPaths.Add("$relHook (unreadable)"); continue }
+            $parsedHook = $null
+            try { $parsedHook = $rawHook | ConvertFrom-Json } catch { $customHookPaths.Add("$relHook (invalid-json)"); continue }
+            $foundCustom = 0
+            if ($sh -ceq 'codex' -and (Test-IsJsonObject $parsedHook)) {
+                $hp = $parsedHook.PSObject.Properties['hooks']
+                if ($null -ne $hp -and (Test-IsJsonObject $hp.Value)) {
+                    $sp = $hp.Value.PSObject.Properties['Stop']
+                    if ($null -ne $sp -and (Test-IsJsonArray $sp.Value)) {
+                        foreach ($grp in @($sp.Value)) {
+                            if (-not (Test-IsJsonObject $grp)) { continue }
+                            $inner = $grp.PSObject.Properties['hooks']
+                            if ($null -eq $inner -or -not (Test-IsJsonArray $inner.Value)) { continue }
+                            foreach ($entry in @($inner.Value)) {
+                                if (-not (Test-IsJsonObject $entry)) { continue }
+                                $cp = $entry.PSObject.Properties['command']
+                                $cmdVal = if ($null -ne $cp) { [string]$cp.Value } else { '' }
+                                $isManaged = ($stopHookTargets -contains 'codex') -and ($cmdVal -match $managedStopRegex)
+                                if ($cmdVal -and -not $isManaged) { $foundCustom++ }
+                            }
+                        }
+                    }
+                }
+            } elseif ($sh -ceq 'agy' -and (Test-IsJsonObject $parsedHook)) {
+                foreach ($prop in $parsedHook.PSObject.Properties) {
+                    if ([string]$prop.Name -ceq 'engrelay-stop' -and ($stopHookTargets -contains 'agy')) { continue }
+                    if (Test-IsJsonObject $prop.Value) {
+                        $sp = $prop.Value.PSObject.Properties['Stop']
+                        if ($null -ne $sp -and (Test-IsJsonArray $sp.Value)) {
+                            foreach ($entry in @($sp.Value)) {
+                                if (-not (Test-IsJsonObject $entry)) { continue }
+                                $cp = $entry.PSObject.Properties['command']
+                                $cmdVal = if ($null -ne $cp) { [string]$cp.Value } else { '' }
+                                $isManaged = ($stopHookTargets -contains 'agy') -and ($cmdVal -match $managedStopRegex)
+                                if ($cmdVal -and -not $isManaged) { $foundCustom++ }
+                            }
+                        }
+                    }
+                }
+            }
+            if ($foundCustom -gt 0) {
+                $customHookCount += $foundCustom
+                $customHookPaths.Add("$relHook ($foundCustom)")
+            }
+        } elseif ($sh -ceq 'grok') {
+            $grokDir = Safe-Path $root '.grok/hooks'
+            if (-not (Test-Path -LiteralPath $grokDir -PathType Container)) { continue }
+            foreach ($gf in @(Get-ChildItem -LiteralPath $grokDir -Filter '*.json' -File)) {
+                $relGf = '.grok/hooks/' + $gf.Name
+                $null = Safe-Path $root $relGf
+                if ($gf.Name -ceq 'engrelay-stop.json' -and ($stopHookTargets -contains 'grok')) { continue }
+                $rawGf = ''
+                try { $rawGf = Read-Text $gf.FullName } catch { $customHookPaths.Add("$relGf (unreadable)"); continue }
+                $parsedGf = $null
+                try { $parsedGf = $rawGf | ConvertFrom-Json } catch { $customHookPaths.Add("$relGf (invalid-json)"); continue }
+                $foundGf = 0
+                if (Test-IsJsonObject $parsedGf) {
+                    $hp = $parsedGf.PSObject.Properties['hooks']
+                    if ($null -ne $hp -and (Test-IsJsonObject $hp.Value)) {
+                        $sp = $hp.Value.PSObject.Properties['Stop']
+                        if ($null -ne $sp -and (Test-IsJsonArray $sp.Value)) {
+                            foreach ($grp in @($sp.Value)) {
+                                if (-not (Test-IsJsonObject $grp)) { continue }
+                                $inner = $grp.PSObject.Properties['hooks']
+                                if ($null -eq $inner -or -not (Test-IsJsonArray $inner.Value)) { continue }
+                                foreach ($entry in @($inner.Value)) {
+                                    if (-not (Test-IsJsonObject $entry)) { continue }
+                                    $cp = $entry.PSObject.Properties['command']
+                                    $cmdVal = if ($null -ne $cp) { [string]$cp.Value } else { '' }
+                                    $isManaged = ($stopHookTargets -contains 'grok') -and ($cmdVal -match $managedStopRegex)
+                                    if ($cmdVal -and -not $isManaged) { $foundGf++ }
+                                }
+                            }
+                        }
+                    }
+                }
+                if ($foundGf -gt 0) {
+                    $customHookCount += $foundGf
+                    $customHookPaths.Add("$relGf ($foundGf)")
+                }
+            }
+        }
+    }
+    $officialLabel = if ($officialStopDeployed) { 'true' } else { 'false' }
+    Write-Output "Stop hooks layers: managed=$($stopHookTargets.Count); discovered_custom=$customHookCount; official_script_deployed=$officialLabel; observed_loading=unknown."
+    if ($customHookPaths.Count -gt 0) {
+        Write-Output ("Notice: Unmanaged custom Stop hooks discovered at: " + ($customHookPaths -join ', ') + "; doctor does not execute or print custom command lines, and updates to official scripts do not modify custom hooks.")
+    }
+    # Discover unmanaged Skill copies matching docs/engrelay/skills/engrelay/SKILL.md.
+    $canonicalSkillHash = (Get-FileHash -LiteralPath $skillPath -Algorithm SHA256).Hash
+    $managedSkillRel = if ($state.skillTarget -cne 'none') { $targets[[string]$state.skillTarget] + '/skills/engrelay/SKILL.md' } else { '' }
+    $unmanagedSkills = New-Object 'Collections.Generic.List[string]'
+    foreach ($tk in ($targets.Keys | Sort-Object)) {
+        $relSk = $targets[$tk] + '/skills/engrelay/SKILL.md'
+        if ($relSk -ceq $managedSkillRel) { continue }
+        $fullSk = Safe-Path $root $relSk
+        if (Test-Path -LiteralPath $fullSk -PathType Leaf) {
+            $skHash = (Get-FileHash -LiteralPath $fullSk -Algorithm SHA256).Hash
+            $matchLabel = if ($skHash -eq $canonicalSkillHash) { 'hash=match' } else { 'hash=drifted' }
+            $unmanagedSkills.Add("$relSk ($matchLabel)")
+        }
+    }
+    if ($unmanagedSkills.Count -gt 0) {
+        Write-Output ("Notice: Unmanaged engrelay Skill copies discovered at: " + ($unmanagedSkills -join ', ') + ".")
+    }
     if ($state.skillTarget -ceq 'none') {
         Write-Output 'Notice: SkillTarget=none; no host skill discovery copy is deployed (read docs/engrelay/skills/engrelay/SKILL.md explicitly or install with -SkillTarget).'
     }

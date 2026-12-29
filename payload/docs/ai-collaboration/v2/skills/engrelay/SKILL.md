@@ -60,7 +60,7 @@ and `.ai/relay/<change-id>/board.md` when active.
 3. **Reference loading**: Load `docs/engrelay/references/*.md` on demand only
    when the corresponding scenario triggers.
 4. **Optional helper**: `docs/engrelay/scripts/relay-ctl.ps1`
-   (`resolve|sync-board|checkpoint|validate-card`).
+   (`resolve|sync-board|checkpoint|validate-card|check-exit`).
 
 MIT License: Copyright (c) 2026 calvinfungcn and EngRelay contributors
 (see `docs/engrelay/LICENSE`).

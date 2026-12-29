@@ -50,9 +50,10 @@ and task authority. Optional `docs/engrelay.config.md` supplies project commands
    `product` `[~] blocked` has unconsumed persisted `(a)` newer than the last
    consumed verdict (or `triage` Phase-2 / verified `harness`), proceed
    immediately without re-asking the owner.
-2. Work continuously within WP scope and `Global Constraints`.
-   If actual risk exceeds plan, raise WP risk and refresh the review gate
-   immediately; never self-close via `DONE_WITH_CONCERNS`.
+2. Work continuously within WP scope and `Global Constraints`; sync `board.md`
+   to `[~] in_progress` on the first edit (`Progress` % stays done-only).
+   If risk exceeds plan, raise WP risk and refresh the gate immediately;
+   never self-close via `DONE_WITH_CONCERNS`.
 3. Direct-close (`[x] done`) only when the applicable gate is empty and checks pass.
    Refresh three items together in `board.md`: table `Status`, Mermaid node line,
    and top `Progress` %.
@@ -105,13 +106,13 @@ and task authority. Optional `docs/engrelay.config.md` supplies project commands
   implementation, `do`/`finish` (including same-session follow-up turns)
   **must keep coding and testing** in this session and still end with the
   5-line `Next Step` card.
-- **Local-first before live-server checks**: Finish all local code, builds,
-  and isolated tests before live-server or manual-restart runtime smoke
-  checks (e.g., IIS Express); if unavailable mid-work, log `⚠️` and keep coding.
+- **Local-first before live-server checks**: Run `relay-ctl.ps1 -Action check-exit`
+  before handoff; no `do <-> finish` swap on sole WP (except `Gate: Reopen-on-Edit: <WP-YY>`).
+  Finish local code, builds, tests before manual-restart runtime smoke; log `⚠️` if unavailable.
 - Absent an explicit user pause or verifiable host hard-limit signal,
   **both** a zero-edit `Checkpoint` and a zero-edit verbal status summary
   with a self-referential `Command` are forbidden.
-  Never self-declare context or quota exhaustion (modern hosts auto-compact).
+  Never self-declare context or quota exhaustion (hosts auto-compact).
 - Unrelated external/on-site gaps are recorded as `⚠️`
   (leaving their `tasks.md` unchecked) and never block local work.
 - A `<= 15`-line `Checkpoint` is allowed **only** on explicit user pause

@@ -8,7 +8,7 @@ EngRelay 取自 Engineering + Relay，意为工程接力。它为已有代码库
 Agent 提供角色提示词、任务和交接模板、按风险引入的独立审查，以及检查交付
 证据的工具。
 
-**版本 2.7.1** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.7.1) · [MIT 许可证](LICENSE)
+**版本 2.8.0** · [下载完整发行包](https://github.com/calvinfungcn/engrelay/releases/tag/v2.8.0) · [MIT 许可证](LICENSE)
 
 ## 工作流配置（默认 v2）
 
@@ -25,7 +25,7 @@ plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
 ```
 
 - **正交门禁**：风险等级（`S|M|H`）与难度/体量（`C1–C5` × `XS–L`）解耦。`S` 级自测通过直关；`M` 级需独立审查；`H` 级需独立审查及修复后独立验证。
-- **跨平台断点与辅助工具**：状态落在 `.ai/relay/<change-id>/` 与单行 `CURRENT` 指针；仅在用户显式暂停或宿主硬限制信号下写 `<= 15` 行 `Checkpoint`（`Trigger: user_pause` 或 `Trigger: host_hard_limit: <signal>`）。可选零依赖工具 `docs/engrelay/scripts/relay-ctl.ps1`（`resolve`、`sync-board`、`checkpoint`、`validate-card`）减少手工 Markdown 与百分比漂移。
+- **跨平台断点与辅助工具**：状态落在 `.ai/relay/<change-id>/` 与单行 `CURRENT` 指针；仅在用户显式暂停或宿主硬限制信号下写 `<= 15` 行 `Checkpoint`（`Trigger: user_pause` 或 `Trigger: host_hard_limit: <signal>`）。可选零依赖工具 `docs/engrelay/scripts/relay-ctl.ps1`（`resolve`、`sync-board`、`checkpoint`、`validate-card`、`check-exit`）减少手工 Markdown 与百分比漂移，并支持只读退出就绪判定。
 - **可选 Stop Hook 护栏**：传 `-StopHookTarget codex,agy,grok`（或 `all`）启用无 Python 依赖的 `scripts/stop-hook.ps1` 拦截早退（支持 `-Explain` 离线 JSON 诊断）。
 
 ### 快速安装
@@ -131,7 +131,7 @@ plan <change-id>  →  do <change-id> <WP-XX>  →  review <change-id> <WP-XX>
 使用可信完整包，放在业务项目以外的独立目录。先备份目标项目规则，读取其
 现有 Agent 指令。新项目示例：
 
-从发行页面下载 `engrelay-2.7.1.zip`，解压后进入 `engrelay-2.7.1` 目录执行命令。
+从发行页面下载 `engrelay-2.8.0.zip`，解压后进入 `engrelay-2.8.0` 目录执行命令。
 保留完整包原样；额外工具文件或字节修改会使它与清单不匹配。仓库源码仅在
 实际文件集合和字节与 `snapshot.json` 完全一致时，也可作为安装源。
 
@@ -182,7 +182,7 @@ $engrelayProject = 'E:\Projects\your-project'
 
 对 **v2**，可选参数 `-StopHookTarget` 会部署无 Python venv 依赖的 `docs/engrelay/scripts/stop-hook.ps1`，并安全合并受管条目至 `.codex/hooks.json`、`.agents/hooks.json`（具名键 `engrelay-stop`，引用 `../docs/engrelay/scripts/stop-hook.ps1`）及独立文件 `.grok/hooks/engrelay-stop.json`。默认 `none`；`full`/`lite` 拒绝非 `none`。豁免早退拦截的 `Checkpoint` 须使用封闭结构化前缀（`Trigger: user_pause` 或非空 `Trigger: host_hard_limit: <signal>`，支持 `:` 或 `|` 分隔）。用户自定义 Hook 在 `Install`、`Upgrade`、`SetMode`、`Uninstall` 全周期保留；变更目标组合须先受保护 `Uninstall` 再重装。受管条目固定绑定 Windows `powershell`（直接改写受管条目或文件会触发 `manage.ps1`/`doctor.ps1` 归属漂移）；非 Windows 环境请保持 `-StopHookTarget none`，如需使用请手动配置非受管 `pwsh` Hook（缺解释器时按各宿主规范 fail-open）。首次宿主信任（Codex TUI 信任、Grok `--trust`/`/hooks-trust`、Agy 运行时加载）须在真实会话确认。EngRelay 不会自动修改 `.codex/config.toml`、系统/用户级 `ExecutionPolicy`，也不内置特定宿主版本的 `apply_patch.ps1` 绕过脚本。
 
-`doctor.ps1` 保持严格零写入，核验已托管 Hook 条目完整性（忽略用户在 `hooks.json` 其他位置新增的 Hook），并在 `SkillTarget=none` 或 Windows `ExecutionPolicy` 受限（`Restricted`/`AllSigned`）时输出中性非阻塞提示。静态检查不代表宿主信任授权或实际加载。
+`doctor.ps1` 保持严格零写入，核验已托管 Hook 条目完整性（忽略用户在 `hooks.json` 其他位置新增的 Hook），分层输出 `managed` / `discovered_custom` / `observed_loading=unknown` 及非受管 Skill 副本（`hash=match|drifted`），不执行也不回显自定义命令，并在 `SkillTarget=none` 或 Windows `ExecutionPolicy` 受限（`Restricted`/`AllSigned`）时输出中性非阻塞提示。`manage.ps1 -Action Install|Upgrade -WorkflowProfile v2 -Preview` 可只读预览拟写入项与已发现的自定义 Stop Hook。静态检查不代表宿主信任授权或实际加载。
 
 `CheckVersion` 仅与指定本地包比较，不搜索网上最新版本。`doctor` 只读，不启动
 应用、宿主或安装器；exit0 时仍须阅读警告和未知的宿主加载结果。
